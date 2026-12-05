@@ -9,8 +9,8 @@ const WATCH_SERVERS = ['伊娃', '殷海薩'];
 const TARGET_ZONES = ['七區'];
 
 const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
-let transferMessageId = process.env.DISCORD_MESSAGE_ID || '';
-let enemyLocalMessageId = process.env.ENEMY_LOCAL_MESSAGE_ID || '';
+let transferMessageId = process.env.DISCORD_MESSAGE_ID || '1572627216464871475';
+let enemyLocalMessageId = process.env.ENEMY_LOCAL_MESSAGE_ID || '1578635994075242513';
 
 const HISTORY_FILE = path.join(__dirname, '../data/notified_history.json');
 const ENEMIES_FILE = path.join(__dirname, '../data/enemies.json');
@@ -90,7 +90,6 @@ async function sendOrPatchMessage(currentId, payload, label) {
     }
 }
 
-// 點擊指定文字的可見按鈕/元素
 async function clickElementByText(page, targetText) {
     return page.evaluate((text) => {
         const candidates = Array.from(document.querySelectorAll('button, a, div, span, li'));
@@ -107,13 +106,11 @@ async function clickElementByText(page, targetText) {
     }, targetText);
 }
 
-// 取得目前「選擇伺服器」區塊底下的所有伺服器名稱
 async function getServerButtonsInCurrentZone(page) {
     return page.evaluate(() => {
         const zoneLabels = new Set(['一區', '二區', '三區', '四區', '五區', '六區', '七區', '八區', '九區', '十區']);
         const navLabels = new Set(['本服百大', '跨服百大', '大師百大', '搜尋', '自訂名單', '本週移民', '最後更新', '庫傑通知', '說明']);
 
-        // 優先找「選擇伺服器」標題附近的按鈕
         const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, div, span, p'));
         const serverHeading = headings.find(el => el.offsetParent && (el.textContent || '').includes('選擇伺服器'));
 
@@ -129,7 +126,6 @@ async function getServerButtonsInCurrentZone(page) {
         const names = [];
         for (const el of pool) {
             if (!el.offsetParent) continue;
-            // 避免抓到外層大容器
             if (el.querySelector('button')) continue;
             const txt = (el.innerText || el.textContent || '').trim();
             if (!txt || txt.length > 10) continue;
@@ -143,7 +139,6 @@ async function getServerButtonsInCurrentZone(page) {
     });
 }
 
-// 解析目前百大表格（截圖欄位：排名 | 玩家 | 職業 | 血盟 | 伺服器 | 操作）
 async function parseLocalTop100Table(page, zoneName, expectedServer) {
     return page.evaluate(({ zone, fallbackServer }) => {
         const rows = Array.from(document.querySelectorAll('table tbody tr'));
@@ -171,7 +166,6 @@ async function parseLocalTop100Table(page, zoneName, expectedServer) {
     }, { zone: zoneName, fallbackServer: expectedServer });
 }
 
-// 等待表格第一筆資料或伺服器欄位反映出切換後的伺服器
 async function waitForServerTableUpdate(page, serverName, prevSignature) {
     const start = Date.now();
     while (Date.now() - start < 5000) {
@@ -189,7 +183,6 @@ async function waitForServerTableUpdate(page, serverName, prevSignature) {
     return prevSignature;
 }
 
-// 巡檢「本服百大」七區各伺服器敵盟名單
 async function scanEnemyInLocalTop100(page, enemiesConfig) {
     console.log('🔍 開始巡檢「本服百大」七區各伺服器敵盟名單...');
 
@@ -257,7 +250,6 @@ async function run() {
 
     const enemiesConfig = loadEnemiesConfig();
 
-    // 1. 讀取已通知過的歷史紀錄，並處理「每週三 18:00 重置」邏輯
     let notifiedHistory = [];
     const now = new Date();
     const twTime = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Taipei" }));
@@ -294,7 +286,6 @@ async function run() {
     await page.setViewport({ width: 1440, height: 900 });
     await page.goto(TARGET_URL, { waitUntil: 'networkidle2', timeout: 60000 });
 
-    // 原功能：點擊「本週移民」並解析移民名單
     await clickElementByText(page, '本週移民');
     await new Promise(r => setTimeout(r, 3000));
 
@@ -316,7 +307,6 @@ async function run() {
 
     console.log(`📊 共抓取到 ${transfers.length} 筆移民資料。`);
 
-    // 新功能：巡檢「本服百大」七區各伺服器敵盟名單
     let localEnemyScan = {
         scannedZonesCount: 0,
         scannedServersCount: 0,
@@ -332,7 +322,6 @@ async function run() {
 
     await browser.close();
 
-    // 產生指定格式的匯出字串：[YYYY.MM.DD HH:MM:SS],玩家1,玩家2,...
     const tsStr = formatTwTimestamp(now);
     const exportLine = buildExportLine(localEnemyScan.matchedEnemies, tsStr);
     console.log(`📄 匯出格式：${exportLine}`);
@@ -343,7 +332,6 @@ async function run() {
     }
     fs.appendFileSync(EXPORT_FILE, `${exportLine}\n`, 'utf8');
 
-    // 原功能 4：篩選看板資料 & 過濾出尚未通知過的新警報
     const incomingList = transfers.filter(t => WATCH_SERVERS.includes(t.targetServer));
     const outgoingList = transfers.filter(t => WATCH_SERVERS.includes(t.prevServer));
     const newAlerts = [];
@@ -365,7 +353,6 @@ async function run() {
         }
     }
 
-    // 原功能 動作 A：第一次先傳送，之後原地更新【戰情狀態看板】
     const nowUnix = Math.floor(Date.now() / 1000);
     const incomingText = incomingList.length > 0
         ? incomingList.slice(0, 15).map(item =>
@@ -408,7 +395,6 @@ async function run() {
 
     transferMessageId = await sendOrPatchMessage(transferMessageId, dashboardPayload, '戰情狀態看板');
 
-    // 新功能 動作：第一次先傳送，之後原地更新【本服百大七區敵盟看板】
     const groupedEnemies = localEnemyScan.matchedEnemies.reduce((acc, person) => {
         const key = `${person.zone || '未知區'}｜${person.server || '未知服'}`;
         if (!acc[key]) acc[key] = [];
@@ -449,7 +435,6 @@ async function run() {
 
     enemyLocalMessageId = await sendOrPatchMessage(enemyLocalMessageId, enemyLocalPayload, '本服百大七區敵盟看板');
 
-    // 原功能 動作 B：發送【單筆新移民警報】
     if (newAlerts.length > 0) {
         console.log(`🚨 發現 ${newAlerts.length} 筆新變動！準備發送單筆警報...`);
         for (const alert of newAlerts) {
@@ -487,7 +472,6 @@ async function run() {
         console.log('✅ 目前沒有符合條件的新移民或離開動態。');
     }
 
-    // 5. 將最新的已通知清單寫回檔案
     if (notifiedHistory.length > 1500) {
         notifiedHistory = notifiedHistory.slice(-1500);
     }
