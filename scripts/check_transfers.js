@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 // ================= 設定區 =================
-const TARGET_URL = '[https://helper.lineagem.cc/id/](https://helper.lineagem.cc/id/)';
+const TARGET_URL = 'https://helper.lineagem.cc/id/';
 const WATCH_SERVERS = ['伊娃', '殷海薩'];
 const TARGET_ZONES = ['七區'];
 
