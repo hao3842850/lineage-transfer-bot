@@ -6,7 +6,7 @@ const path = require('path');
 // ================= 設定區 =================
 const TARGET_URL = 'https://helper.lineagem.cc/id/';
 const WATCH_SERVERS = ['伊娃', '殷海薩'];
-const TARGET_ZONES = ['一區', '二區', '三區', '四區', '五區', '六區', '七區'];
+const TARGET_ZONES = ['七區'];
 
 const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
 const DISCORD_MESSAGE_ID = process.env.DISCORD_MESSAGE_ID;           // 手動填入：原移民狀態看板 Message ID
