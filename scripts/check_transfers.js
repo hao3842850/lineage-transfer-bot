@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 // ================= 設定區 =================
-const TARGET_URL = 'https://helper.lineagem.cc/id/';
+const TARGET_URL = '[https://helper.lineagem.cc/id/](https://helper.lineagem.cc/id/)';
 const WATCH_SERVERS = ['伊娃', '殷海薩'];
 const TARGET_ZONES = ['七區'];
 
@@ -34,11 +34,38 @@ function formatTwTimestamp(date = new Date()) {
 }
 
 function buildExportLine(matchedEnemies, timestampStr) {
-    const players = matchedEnemies.map(m => m.player).filter(Boolean);
-    if (players.length === 0) {
+    if (!matchedEnemies || matchedEnemies.length === 0) {
         return `[${timestampStr}],`;
     }
-    return `[${timestampStr}],${players.join(',')},`;
+
+    // 同一個 [伺服器 <血盟> ] 只建一組，組內玩家名稱去重，避免重複出現
+    const groupMap = new Map();
+    for (const item of matchedEnemies) {
+        const serverName = (item.server || '未知服').trim();
+        const clanLabel = (item.matchedClan || item.clan || '未知盟').trim();
+        const playerName = (item.player || '').trim();
+        if (!playerName) continue;
+
+        const groupKey = `[${serverName} <${clanLabel}> ]`;
+        if (!groupMap.has(groupKey)) {
+            groupMap.set(groupKey, new Set());
+        }
+        groupMap.get(groupKey).add(playerName);
+    }
+
+    const parts = [`[${timestampStr}]`];
+    for (const [groupHeader, playerSet] of groupMap.entries()) {
+        parts.push(groupHeader);
+        parts.push(...Array.from(playerSet));
+    }
+
+    return `${parts.join(',')},`;
+}
+
+// 包成單一完整文字框（```...```），並確保不超過 Discord content 2000 字元上限
+function formatAsCopyCodeBlock(text, maxInnerLength = 1980) {
+    const safeText = (text || '').slice(0, maxInnerLength);
+    return `\`\`\`\n${safeText}\n\`\`\``;
 }
 
 function loadEnemiesConfig() {
@@ -184,17 +211,29 @@ async function waitForServerTableUpdate(page, serverName, prevSignature) {
 }
 
 async function scanEnemyInLocalTop100(page, enemiesConfig) {
-    console.log('🔍 開始巡檢「本服百大」七區各伺服器敵盟名單...');
+    console.log('🔍 開始巡檢「本服百大」指定分區各伺服器敵盟名單...');
 
     await clickElementByText(page, '本服百大');
     await new Promise(r => setTimeout(r, 2000));
 
     const allLocalRows = [];
+    const seenRowKeys = new Set();
     const scannedServerKeys = new Set();
+
     let lastTableSig = await page.evaluate(() => {
         const firstRow = document.querySelector('table tbody tr');
         return firstRow ? firstRow.innerText.replace(/\s+/g, ' ').trim() : '';
     });
+
+    const appendUniqueRows = (rows) => {
+        for (const r of rows) {
+            const rowKey = `${r.zone}__${r.server}__${r.rank}__${r.player}__${r.clan}`;
+            if (!seenRowKeys.has(rowKey)) {
+                seenRowKeys.add(rowKey);
+                allLocalRows.push(r);
+            }
+        }
+    };
 
     for (const zoneName of TARGET_ZONES) {
         const zoneClicked = await clickElementByText(page, zoneName);
@@ -207,7 +246,7 @@ async function scanEnemyInLocalTop100(page, enemiesConfig) {
         const serverButtons = await getServerButtonsInCurrentZone(page);
         if (serverButtons.length === 0) {
             const rows = await parseLocalTop100Table(page, zoneName, '');
-            allLocalRows.push(...rows);
+            appendUniqueRows(rows);
             continue;
         }
 
@@ -219,7 +258,7 @@ async function scanEnemyInLocalTop100(page, enemiesConfig) {
             const rows = await parseLocalTop100Table(page, zoneName, serverName);
 
             scannedServerKeys.add(`${zoneName}・${serverName}`);
-            allLocalRows.push(...rows);
+            appendUniqueRows(rows);
         }
     }
 
@@ -250,6 +289,7 @@ async function run() {
 
     const enemiesConfig = loadEnemiesConfig();
 
+    // 1. 讀取已通知過的歷史紀錄，並處理「每週三 18:00 重置」邏輯
     let notifiedHistory = [];
     const now = new Date();
     const twTime = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Taipei" }));
@@ -286,6 +326,7 @@ async function run() {
     await page.setViewport({ width: 1440, height: 900 });
     await page.goto(TARGET_URL, { waitUntil: 'networkidle2', timeout: 60000 });
 
+    // 原功能：點擊「本週移民」並解析移民名單
     await clickElementByText(page, '本週移民');
     await new Promise(r => setTimeout(r, 3000));
 
@@ -307,6 +348,7 @@ async function run() {
 
     console.log(`📊 共抓取到 ${transfers.length} 筆移民資料。`);
 
+    // 新功能：巡檢「本服百大」指定分區各伺服器敵盟名單
     let localEnemyScan = {
         scannedZonesCount: 0,
         scannedServersCount: 0,
@@ -317,11 +359,12 @@ async function run() {
         localEnemyScan = await scanEnemyInLocalTop100(page, enemiesConfig);
         console.log(`⚔️ 本服百大巡檢完成：巡檢 ${localEnemyScan.scannedServersCount} 個伺服器，命中 ${localEnemyScan.matchedEnemies.length} 位敵盟人員。`);
     } catch (err) {
-        console.error('❌ 本服百大七區巡檢失敗:', err.message);
+        console.error('❌ 本服百大巡檢失敗:', err.message);
     }
 
     await browser.close();
 
+    // 產生指定格式的匯出字串並寫入檔案
     const tsStr = formatTwTimestamp(now);
     const exportLine = buildExportLine(localEnemyScan.matchedEnemies, tsStr);
     console.log(`📄 匯出格式：${exportLine}`);
@@ -332,6 +375,7 @@ async function run() {
     }
     fs.appendFileSync(EXPORT_FILE, `${exportLine}\n`, 'utf8');
 
+    // 原功能 4：篩選看板資料 & 過濾出尚未通知過的新警報
     const incomingList = transfers.filter(t => WATCH_SERVERS.includes(t.targetServer));
     const outgoingList = transfers.filter(t => WATCH_SERVERS.includes(t.prevServer));
     const newAlerts = [];
@@ -353,6 +397,7 @@ async function run() {
         }
     }
 
+    // 原功能 動作 A：原地更新【戰情狀態看板】
     const nowUnix = Math.floor(Date.now() / 1000);
     const incomingText = incomingList.length > 0
         ? incomingList.slice(0, 15).map(item =>
@@ -395,6 +440,7 @@ async function run() {
 
     transferMessageId = await sendOrPatchMessage(transferMessageId, dashboardPayload, '戰情狀態看板');
 
+    // 新功能 動作：原地更新【本服百大敵盟看板】（上方為完整可複製文字框）
     const groupedEnemies = localEnemyScan.matchedEnemies.reduce((acc, person) => {
         const key = `${person.zone || '未知區'}｜${person.server || '未知服'}`;
         if (!acc[key]) acc[key] = [];
@@ -408,14 +454,15 @@ async function run() {
                 `⚔️ ${m.rank ? `#${m.rank} ` : ''}**${m.player}** (${m.job})｜血盟：\`${m.clan}\``
             ).join('\n');
             return `**📍 ${serverTitle} (${members.length} 人)**\n${lines}`;
-        }).join('\n\n').slice(0, 3500)
-        : '目前七區各伺服器百大中未發現設定的敵盟名單人員';
+        }).join('\n\n').slice(0, 3800)
+        : '目前各伺服器百大中未發現設定的敵盟名單人員';
 
     const enemyLocalPayload = {
-        username: "SkyNet 七區百大敵盟雷達",
+        username: "SkyNet 百大敵盟雷達",
+        content: formatAsCopyCodeBlock(exportLine),
         embeds: [
             {
-                title: "⚔️ 本服百大七區敵盟監控看板",
+                title: "⚔️ 本服百大敵盟監控看板",
                 color: 15158332,
                 description:
                     `📡 最後巡檢：<t:${nowUnix}:R>\n` +
@@ -426,15 +473,16 @@ async function run() {
             {
                 title: `📋 敵盟上榜名單（共 ${localEnemyScan.matchedEnemies.length} 人）`,
                 color: 15105570,
-                description: `${enemyListText}\n\n**📄 匯出格式**\n\`${exportLine.slice(0, 500)}\``,
+                description: enemyListText,
                 footer: { text: "Local Top100 Enemy Radar • 訊息原地更新" },
                 timestamp: new Date().toISOString()
             }
         ]
     };
 
-    enemyLocalMessageId = await sendOrPatchMessage(enemyLocalMessageId, enemyLocalPayload, '本服百大七區敵盟看板');
+    enemyLocalMessageId = await sendOrPatchMessage(enemyLocalMessageId, enemyLocalPayload, '本服百大敵盟看板');
 
+    // 原功能 動作 B：發送【單筆新移民警報】
     if (newAlerts.length > 0) {
         console.log(`🚨 發現 ${newAlerts.length} 筆新變動！準備發送單筆警報...`);
         for (const alert of newAlerts) {
@@ -472,6 +520,7 @@ async function run() {
         console.log('✅ 目前沒有符合條件的新移民或離開動態。');
     }
 
+    // 5. 將最新的已通知清單寫回檔案
     if (notifiedHistory.length > 1500) {
         notifiedHistory = notifiedHistory.slice(-1500);
     }
