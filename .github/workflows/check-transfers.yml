@@ -1,8 +1,7 @@
-name: LineageM Transfer Monitor
+name: LineageM Transfer & Local Enemy Monitor
 
 on:
   schedule:
-    # 每 10 分鐘自動執行一次 (GitHub Actions 最短間隔為 5 分鐘)
     - cron: '*/15 * * * *'
   workflow_dispatch: # 允許手動點擊測試
 
@@ -12,6 +11,7 @@ permissions:
 jobs:
   check-and-notify:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
 
     steps:
       - name: 1. 取得專案程式碼
@@ -25,10 +25,11 @@ jobs:
       - name: 3. 安裝依賴套件
         run: npm install
 
-      - name: 4. 更新狀態看板並發送單筆警報
+      - name: 4. 更新移民看板、七區百大敵盟看板並發送單筆警報
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_MESSAGE_ID: ${{ secrets.DISCORD_MESSAGE_ID }}
+          ENEMY_LOCAL_MESSAGE_ID: ${{ secrets.ENEMY_LOCAL_MESSAGE_ID }}
         run: node scripts/check_transfers.js
 
       - name: 5. 儲存已通知紀錄回 GitHub (避免單筆警報重複推播)
