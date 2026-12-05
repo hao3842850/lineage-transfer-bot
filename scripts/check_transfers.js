@@ -6,11 +6,11 @@ const path = require('path');
 // ================= 設定區 =================
 const TARGET_URL = 'https://helper.lineagem.cc/id/';
 const WATCH_SERVERS = ['伊娃', '殷海薩'];
-const TARGET_ZONES = ['七區'];
+const TARGET_ZONES = ['一區', '二區', '三區', '四區', '五區', '六區', '七區'];
 
 const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
-const DISCORD_MESSAGE_ID = process.env.DISCORD_MESSAGE_ID;           // 手動填入：原移民狀態看板 Message ID
-const ENEMY_LOCAL_MESSAGE_ID = process.env.ENEMY_LOCAL_MESSAGE_ID; // 手動填入：本服百大七區敵盟看板 Message ID
+let transferMessageId = process.env.DISCORD_MESSAGE_ID || '';
+let enemyLocalMessageId = process.env.ENEMY_LOCAL_MESSAGE_ID || '';
 
 const HISTORY_FILE = path.join(__dirname, '../data/notified_history.json');
 const ENEMIES_FILE = path.join(__dirname, '../data/enemies.json');
@@ -42,16 +42,27 @@ function matchEnemyClan(clanName, enemiesConfig) {
     return null;
 }
 
-async function patchDiscordMessage(messageId, payload, label) {
-    if (!messageId) {
-        console.warn(`⚠️ 未設定 ${label} 的 Message ID，略過原地更新。`);
-        return;
+// 沒有 messageId 時先 POST 傳送第一則，拿到 id 後回傳；已有 messageId 則直接 PATCH 原地更新
+async function sendOrPatchMessage(currentId, payload, label) {
+    if (!currentId) {
+        try {
+            const res = await axios.post(`${DISCORD_WEBHOOK_URL}?wait=true`, payload);
+            const newId = res.data?.id || '';
+            console.log(`🆕 ${label} 尚無第一則訊息，已先傳送（ID: ${newId}）`);
+            return newId;
+        } catch (err) {
+            console.error(`❌ ${label} 傳送第一則訊息失敗:`, err.response?.data || err.message);
+            return '';
+        }
     }
+
     try {
-        await axios.patch(`${DISCORD_WEBHOOK_URL}/messages/${messageId}`, payload);
-        console.log(`✅ ${label} 已原地更新（ID: ${messageId}）`);
+        await axios.patch(`${DISCORD_WEBHOOK_URL}/messages/${currentId}`, payload);
+        console.log(`✅ ${label} 已原地更新（ID: ${currentId}）`);
+        return currentId;
     } catch (err) {
-        console.error(`❌ ${label} 原地更新失敗（ID: ${messageId}）:`, err.response?.data || err.message);
+        console.error(`❌ ${label} 原地更新失敗（ID: ${currentId}）:`, err.response?.data || err.message);
+        return currentId;
     }
 }
 
@@ -280,7 +291,7 @@ async function run() {
         }
     }
 
-    // 原功能 動作 A：原地更新【戰情狀態看板】
+    // 原功能 動作 A：第一次先傳送，之後原地更新【戰情狀態看板】
     const nowUnix = Math.floor(Date.now() / 1000);
     const incomingText = incomingList.length > 0
         ? incomingList.slice(0, 15).map(item =>
@@ -321,9 +332,9 @@ async function run() {
         ]
     };
 
-    await patchDiscordMessage(DISCORD_MESSAGE_ID, dashboardPayload, '戰情狀態看板');
+    transferMessageId = await sendOrPatchMessage(transferMessageId, dashboardPayload, '戰情狀態看板');
 
-    // 新功能 動作：原地更新【本服百大七區敵盟看板】
+    // 新功能 動作：第一次先傳送，之後原地更新【本服百大七區敵盟看板】
     const groupedEnemies = localEnemyScan.matchedEnemies.reduce((acc, person) => {
         const key = `${person.zone || '未知區'}｜${person.server || '未知服'}`;
         if (!acc[key]) acc[key] = [];
@@ -362,7 +373,7 @@ async function run() {
         ]
     };
 
-    await patchDiscordMessage(ENEMY_LOCAL_MESSAGE_ID, enemyLocalPayload, '本服百大七區敵盟看板');
+    enemyLocalMessageId = await sendOrPatchMessage(enemyLocalMessageId, enemyLocalPayload, '本服百大七區敵盟看板');
 
     // 原功能 動作 B：發送【單筆新移民警報】
     if (newAlerts.length > 0) {
