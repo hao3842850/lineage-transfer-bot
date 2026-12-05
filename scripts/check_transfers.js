@@ -6,7 +6,7 @@ const path = require('path');
 // ================= 設定區 =================
 const TARGET_URL = 'https://helper.lineagem.cc/id/';
 const WATCH_SERVERS = ['伊娃', '殷海薩'];
-const TARGET_ZONES = ['一區', '二區', '三區', '四區', '五區', '六區', '七區'];
+const TARGET_ZONES = ['七區'];
 
 const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
 let transferMessageId = process.env.DISCORD_MESSAGE_ID || '';
@@ -14,7 +14,32 @@ let enemyLocalMessageId = process.env.ENEMY_LOCAL_MESSAGE_ID || '';
 
 const HISTORY_FILE = path.join(__dirname, '../data/notified_history.json');
 const ENEMIES_FILE = path.join(__dirname, '../data/enemies.json');
+const EXPORT_FILE = path.join(__dirname, '../data/enemy_export.txt');
 // ==========================================
+
+function formatTwTimestamp(date = new Date()) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Taipei',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+    }).formatToParts(date);
+
+    const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+    return `${map.year}.${map.month}.${map.day} ${map.hour}:${map.minute}:${map.second}`;
+}
+
+function buildExportLine(matchedEnemies, timestampStr) {
+    const players = matchedEnemies.map(m => m.player).filter(Boolean);
+    if (players.length === 0) {
+        return `[${timestampStr}],`;
+    }
+    return `[${timestampStr}],${players.join(',')},`;
+}
 
 function loadEnemiesConfig() {
     if (!fs.existsSync(ENEMIES_FILE)) {
@@ -42,7 +67,6 @@ function matchEnemyClan(clanName, enemiesConfig) {
     return null;
 }
 
-// 沒有 messageId 時先 POST 傳送第一則，拿到 id 後回傳；已有 messageId 則直接 PATCH 原地更新
 async function sendOrPatchMessage(currentId, payload, label) {
     if (!currentId) {
         try {
@@ -66,8 +90,62 @@ async function sendOrPatchMessage(currentId, payload, label) {
     }
 }
 
-async function parseLocalTop100Table(page, zoneName, serverName) {
-    return page.evaluate(({ zone, server }) => {
+// 點擊指定文字的可見按鈕/元素
+async function clickElementByText(page, targetText) {
+    return page.evaluate((text) => {
+        const candidates = Array.from(document.querySelectorAll('button, a, div, span, li'));
+        const matched = candidates.find(el => {
+            if (!el.offsetParent) return false;
+            const t = (el.innerText || el.textContent || '').trim();
+            return t === text;
+        });
+        if (matched) {
+            matched.click();
+            return true;
+        }
+        return false;
+    }, targetText);
+}
+
+// 取得目前「選擇伺服器」區塊底下的所有伺服器名稱
+async function getServerButtonsInCurrentZone(page) {
+    return page.evaluate(() => {
+        const zoneLabels = new Set(['一區', '二區', '三區', '四區', '五區', '六區', '七區', '八區', '九區', '十區']);
+        const navLabels = new Set(['本服百大', '跨服百大', '大師百大', '搜尋', '自訂名單', '本週移民', '最後更新', '庫傑通知', '說明']);
+
+        // 優先找「選擇伺服器」標題附近的按鈕
+        const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, div, span, p'));
+        const serverHeading = headings.find(el => el.offsetParent && (el.textContent || '').includes('選擇伺服器'));
+
+        let container = null;
+        if (serverHeading && serverHeading.parentElement) {
+            container = serverHeading.parentElement;
+        }
+
+        const pool = container
+            ? Array.from(container.querySelectorAll('button, a, div, span'))
+            : Array.from(document.querySelectorAll('button'));
+
+        const names = [];
+        for (const el of pool) {
+            if (!el.offsetParent) continue;
+            // 避免抓到外層大容器
+            if (el.querySelector('button')) continue;
+            const txt = (el.innerText || el.textContent || '').trim();
+            if (!txt || txt.length > 10) continue;
+            if (zoneLabels.has(txt) || navLabels.has(txt)) continue;
+            if (/^\d+$/.test(txt)) continue;
+            if (!names.includes(txt)) {
+                names.push(txt);
+            }
+        }
+        return names;
+    });
+}
+
+// 解析目前百大表格（截圖欄位：排名 | 玩家 | 職業 | 血盟 | 伺服器 | 操作）
+async function parseLocalTop100Table(page, zoneName, expectedServer) {
+    return page.evaluate(({ zone, fallbackServer }) => {
         const rows = Array.from(document.querySelectorAll('table tbody tr'));
         return rows.map(row => {
             const cols = Array.from(row.querySelectorAll('td')).map(td => td.innerText.trim());
@@ -78,7 +156,7 @@ async function parseLocalTop100Table(page, zoneName, serverName) {
             const player = hasRank ? cols[1] : cols[0];
             const job = hasRank ? cols[2] : cols[1];
             const clan = hasRank ? (cols[3] || '') : (cols[2] || '');
-            const rowServer = (hasRank ? cols[4] : cols[3]) || server;
+            const rowServer = (hasRank ? cols[4] : cols[3]) || fallbackServer;
 
             if (!player) return null;
             return {
@@ -90,77 +168,66 @@ async function parseLocalTop100Table(page, zoneName, serverName) {
                 clan
             };
         }).filter(Boolean);
-    }, { zone: zoneName, server: serverName });
+    }, { zone: zoneName, fallbackServer: expectedServer });
 }
 
-// 巡檢本服百大七區各伺服器，找出敵盟名單
+// 等待表格第一筆資料或伺服器欄位反映出切換後的伺服器
+async function waitForServerTableUpdate(page, serverName, prevSignature) {
+    const start = Date.now();
+    while (Date.now() - start < 5000) {
+        const info = await page.evaluate(() => {
+            const firstRow = document.querySelector('table tbody tr');
+            if (!firstRow) return '';
+            return firstRow.innerText.replace(/\s+/g, ' ').trim();
+        });
+        if (info && (info !== prevSignature || info.includes(serverName))) {
+            await new Promise(r => setTimeout(r, 400));
+            return info;
+        }
+        await new Promise(r => setTimeout(r, 250));
+    }
+    return prevSignature;
+}
+
+// 巡檢「本服百大」七區各伺服器敵盟名單
 async function scanEnemyInLocalTop100(page, enemiesConfig) {
     console.log('🔍 開始巡檢「本服百大」七區各伺服器敵盟名單...');
 
-    await page.evaluate(() => {
-        const elements = Array.from(document.querySelectorAll('a, button, div, span'));
-        const localBtn = elements.find(el => el.textContent.trim() === '本服百大');
-        if (localBtn) localBtn.click();
-    });
-    await new Promise(r => setTimeout(r, 2500));
+    await clickElementByText(page, '本服百大');
+    await new Promise(r => setTimeout(r, 2000));
 
-    const zoneButtons = await page.evaluate((zones) => {
-        const els = Array.from(document.querySelectorAll('a, button, div, span, li'));
-        return zones.map(z => {
-            const found = els.find(el => el.textContent.trim() === z && el.offsetParent !== null);
-            return found ? z : null;
-        }).filter(Boolean);
-    }, TARGET_ZONES);
-
-    const hasSelect = await page.evaluate(() => !!document.querySelector('select'));
     const allLocalRows = [];
-    const scannedServers = new Set();
+    const scannedServerKeys = new Set();
+    let lastTableSig = await page.evaluate(() => {
+        const firstRow = document.querySelector('table tbody tr');
+        return firstRow ? firstRow.innerText.replace(/\s+/g, ' ').trim() : '';
+    });
 
-    const collectServersForCurrentZone = async (zoneLabel) => {
-        if (!hasSelect) {
-            const rows = await parseLocalTop100Table(page, zoneLabel, '');
-            rows.forEach(r => {
-                if (r.server) scannedServers.add(`${zoneLabel}/${r.server}`);
-                allLocalRows.push(r);
-            });
-            return;
+    for (const zoneName of TARGET_ZONES) {
+        const zoneClicked = await clickElementByText(page, zoneName);
+        if (!zoneClicked) {
+            console.warn(`⚠️ 找不到分區按鈕：${zoneName}`);
+            continue;
+        }
+        await new Promise(r => setTimeout(r, 1000));
+
+        const serverButtons = await getServerButtonsInCurrentZone(page);
+        if (serverButtons.length === 0) {
+            const rows = await parseLocalTop100Table(page, zoneName, '');
+            allLocalRows.push(...rows);
+            continue;
         }
 
-        const options = await page.evaluate(() => {
-            const sel = document.querySelector('select');
-            if (!sel) return [];
-            return Array.from(sel.options)
-                .map(o => ({ value: o.value, text: o.text.trim() }))
-                .filter(o => o.text && !/全部|選擇|請選/.test(o.text));
-        });
+        for (const serverName of serverButtons) {
+            const clicked = await clickElementByText(page, serverName);
+            if (!clicked) continue;
 
-        if (options.length === 0) {
-            const rows = await parseLocalTop100Table(page, zoneLabel, '');
-            rows.forEach(r => allLocalRows.push(r));
-            return;
-        }
+            lastTableSig = await waitForServerTableUpdate(page, serverName, lastTableSig);
+            const rows = await parseLocalTop100Table(page, zoneName, serverName);
 
-        for (const opt of options) {
-            await page.select('select', opt.value);
-            await new Promise(r => setTimeout(r, 1000));
-            const rows = await parseLocalTop100Table(page, zoneLabel, opt.text);
-            scannedServers.add(`${zoneLabel}・${opt.text}`);
+            scannedServerKeys.add(`${zoneName}・${serverName}`);
             allLocalRows.push(...rows);
         }
-    };
-
-    if (zoneButtons.length > 0) {
-        for (const zoneName of zoneButtons) {
-            await page.evaluate((z) => {
-                const els = Array.from(document.querySelectorAll('a, button, div, span, li'));
-                const target = els.find(el => el.textContent.trim() === z && el.offsetParent !== null);
-                if (target) target.click();
-            }, zoneName);
-            await new Promise(r => setTimeout(r, 1500));
-            await collectServersForCurrentZone(zoneName);
-        }
-    } else {
-        await collectServersForCurrentZone('全區');
     }
 
     const matchedEnemies = [];
@@ -175,8 +242,8 @@ async function scanEnemyInLocalTop100(page, enemiesConfig) {
     }
 
     return {
-        scannedZonesCount: zoneButtons.length || 1,
-        scannedServersCount: scannedServers.size || 1,
+        scannedZonesCount: TARGET_ZONES.length,
+        scannedServersCount: scannedServerKeys.size,
         totalRowsCount: allLocalRows.length,
         matchedEnemies
     };
@@ -224,15 +291,11 @@ async function run() {
         args: ['--no-sandbox', '--disable-setuid-sandbox']
     });
     const page = await browser.newPage();
+    await page.setViewport({ width: 1440, height: 900 });
     await page.goto(TARGET_URL, { waitUntil: 'networkidle2', timeout: 60000 });
 
     // 原功能：點擊「本週移民」並解析移民名單
-    await page.evaluate(() => {
-        const elements = Array.from(document.querySelectorAll('a, button, div, span'));
-        const transferBtn = elements.find(el => el.textContent.trim() === '本週移民');
-        if (transferBtn) transferBtn.click();
-    });
-
+    await clickElementByText(page, '本週移民');
     await new Promise(r => setTimeout(r, 3000));
 
     const transfers = await page.evaluate(() => {
@@ -262,12 +325,23 @@ async function run() {
     };
     try {
         localEnemyScan = await scanEnemyInLocalTop100(page, enemiesConfig);
-        console.log(`⚔️ 本服百大巡檢完成：命中 ${localEnemyScan.matchedEnemies.length} 位敵盟人員。`);
+        console.log(`⚔️ 本服百大巡檢完成：巡檢 ${localEnemyScan.scannedServersCount} 個伺服器，命中 ${localEnemyScan.matchedEnemies.length} 位敵盟人員。`);
     } catch (err) {
         console.error('❌ 本服百大七區巡檢失敗:', err.message);
     }
 
     await browser.close();
+
+    // 產生指定格式的匯出字串：[YYYY.MM.DD HH:MM:SS],玩家1,玩家2,...
+    const tsStr = formatTwTimestamp(now);
+    const exportLine = buildExportLine(localEnemyScan.matchedEnemies, tsStr);
+    console.log(`📄 匯出格式：${exportLine}`);
+
+    const exportDir = path.dirname(EXPORT_FILE);
+    if (!fs.existsSync(exportDir)) {
+        fs.mkdirSync(exportDir, { recursive: true });
+    }
+    fs.appendFileSync(EXPORT_FILE, `${exportLine}\n`, 'utf8');
 
     // 原功能 4：篩選看板資料 & 過濾出尚未通知過的新警報
     const incomingList = transfers.filter(t => WATCH_SERVERS.includes(t.targetServer));
@@ -348,7 +422,7 @@ async function run() {
                 `⚔️ ${m.rank ? `#${m.rank} ` : ''}**${m.player}** (${m.job})｜血盟：\`${m.clan}\``
             ).join('\n');
             return `**📍 ${serverTitle} (${members.length} 人)**\n${lines}`;
-        }).join('\n\n').slice(0, 3900)
+        }).join('\n\n').slice(0, 3500)
         : '目前七區各伺服器百大中未發現設定的敵盟名單人員';
 
     const enemyLocalPayload = {
@@ -366,7 +440,7 @@ async function run() {
             {
                 title: `📋 敵盟上榜名單（共 ${localEnemyScan.matchedEnemies.length} 人）`,
                 color: 15105570,
-                description: enemyListText,
+                description: `${enemyListText}\n\n**📄 匯出格式**\n\`${exportLine.slice(0, 500)}\``,
                 footer: { text: "Local Top100 Enemy Radar • 訊息原地更新" },
                 timestamp: new Date().toISOString()
             }
