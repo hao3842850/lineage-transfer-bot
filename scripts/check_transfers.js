@@ -487,21 +487,24 @@ async function run() {
         console.log(`🚨 發現 ${newAlerts.length} 筆新變動！準備發送單筆警報...`);
         for (const alert of newAlerts) {
             const isIncoming = alert.alertType === 'IN';
+            const renamedText = alert.prevName && alert.prevName !== alert.player
+                ? `原名 \`${alert.prevName}\` ➔ 改名`
+                : `原名 \`${alert.prevName || '無'}\`（未改名）`;
+
             const embedPayload = {
                 username: "天堂M 移民警報",
                 embeds: [
                     {
-                        title: isIncoming
-                            ? `🚨 【移入警報】新玩家進入【${alert.targetServer}】`
-                            : `⚠️ 【移出警報】有玩家離開【${alert.prevServer}】`,
-                        color: isIncoming ? 15158332 : 3447003,
-                        fields: [
-                            { name: "玩家名稱", value: `**${alert.player}**`, inline: true },
-                            { name: "職業", value: alert.job, inline: true },
-                            { name: "動向路徑", value: `\`${alert.prevServer}\` ➔ \`${alert.targetServer}\``, inline: false },
-                            { name: "原角色名稱", value: alert.prevName || "無變更", inline: true },
-                            { name: "目標群組", value: alert.serverGroup, inline: true }
-                        ],
+                        author: {
+                            name: isIncoming
+                                ? `🔴 移入【${alert.targetServer}】`
+                                : `🟡 移出【${alert.prevServer}】`
+                        },
+                        title: `👤 ${alert.player}  ｜  ${alert.job}`,
+                        color: isIncoming ? 15158332 : 16763904,
+                        description:
+                            `🧭 **路線**：\`${alert.prevServer}\` ➔ \`${alert.targetServer}\`\n` +
+                            `🏷️ **群組**：\`${alert.serverGroup || '無'}\`　｜　📝 **名稱**：${renamedText}`,
                         footer: { text: "天堂M 單筆即時警報" },
                         timestamp: new Date().toISOString()
                     }
@@ -513,7 +516,7 @@ async function run() {
                 console.log(`✉️ 已發送單筆警報 (${alert.alertType})：${alert.player}`);
                 await new Promise(r => setTimeout(r, 1000));
             } catch (err) {
-                console.error(`❌ 單筆警報發送失敗 (${alert.player}):`, err.message);
+                console.error(`❌ 單筆警報發送失敗 (${alert.player}):`, err.response?.data || err.message);
             }
         }
     } else {
