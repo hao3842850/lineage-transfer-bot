@@ -13,6 +13,7 @@ let transferMessageId = process.env.DISCORD_MESSAGE_ID || '1572627216464871475';
 let enemyLocalMessageId = process.env.ENEMY_LOCAL_MESSAGE_ID || '1578635994075242513';
 
 const HISTORY_FILE = path.join(__dirname, '../data/notified_history.json');
+const ALERT_MESSAGES_FILE = path.join(__dirname, '../data/alert_messages.json');
 const ENEMIES_FILE = path.join(__dirname, '../data/enemies.json');
 const EXPORT_FILE = path.join(__dirname, '../data/enemy_export.txt');
 // ==========================================
@@ -92,6 +93,60 @@ function matchEnemyClan(clanName, enemiesConfig) {
         if (hit) return enemy;
     }
     return null;
+}
+
+function loadAlertMessages() {
+    if (!fs.existsSync(ALERT_MESSAGES_FILE)) {
+        return [];
+    }
+    try {
+        const data = JSON.parse(fs.readFileSync(ALERT_MESSAGES_FILE, 'utf8'));
+        return Array.isArray(data) ? data : [];
+    } catch (err) {
+        console.error('⚠️ 讀取單筆通知 ID 清單失敗，將以空清單處理:', err.message);
+        return [];
+    }
+}
+
+function saveAlertMessages(list) {
+    const dir = path.dirname(ALERT_MESSAGES_FILE);
+    if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(ALERT_MESSAGES_FILE, JSON.stringify(list, null, 2), 'utf8');
+}
+
+async function deleteStoredSingleAlerts() {
+    const storedAlerts = loadAlertMessages();
+    if (storedAlerts.length === 0) {
+        console.log('🧹 沒有需要清理的歷史單筆通知。');
+        return;
+    }
+
+    console.log(`🧹 重置時間到，準備刪除 ${storedAlerts.length} 則歷史單筆通知...`);
+    const remaining = [];
+
+    for (const entry of storedAlerts) {
+        const msgId = typeof entry === 'string' ? entry : entry?.messageId;
+        if (!msgId) continue;
+
+        try {
+            await axios.delete(`${DISCORD_WEBHOOK_URL}/messages/${msgId}`);
+            console.log(`🗑️ 已刪除單筆通知（ID: ${msgId}）`);
+        } catch (err) {
+            const status = err.response?.status;
+            // 404 代表訊息已被手動刪除或不存在，視為已清理；其他錯誤則保留以便下次再試
+            if (status === 404) {
+                console.log(`ℹ️ 單筆通知已不存在（ID: ${msgId}，404），略過`);
+            } else {
+                console.error(`❌ 刪除單筆通知失敗（ID: ${msgId}）:`, err.response?.data || err.message);
+                remaining.push(entry);
+            }
+        }
+        await new Promise(r => setTimeout(r, 350));
+    }
+
+    saveAlertMessages(remaining);
 }
 
 async function sendOrPatchMessage(currentId, payload, label) {
@@ -311,7 +366,10 @@ async function run() {
         }
     }
 
-    if (!shouldReset && fs.existsSync(HISTORY_FILE)) {
+    if (shouldReset) {
+        await deleteStoredSingleAlerts();
+        notifiedHistory = [];
+    } else if (fs.existsSync(HISTORY_FILE)) {
         notifiedHistory = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
     } else {
         notifiedHistory = [];
@@ -482,9 +540,11 @@ async function run() {
 
     enemyLocalMessageId = await sendOrPatchMessage(enemyLocalMessageId, enemyLocalPayload, '本服百大敵盟看板');
 
-    // 原功能 動作 B：發送【單筆新移民警報】
+    // 原功能 動作 B：發送【單筆新移民警報】並記錄訊息 ID 供重置時自動刪除
     if (newAlerts.length > 0) {
         console.log(`🚨 發現 ${newAlerts.length} 筆新變動！準備發送單筆警報...`);
+        const alertMessages = loadAlertMessages();
+
         for (const alert of newAlerts) {
             const isIncoming = alert.alertType === 'IN';
             const renamedText = alert.prevName && alert.prevName !== alert.player
@@ -512,8 +572,17 @@ async function run() {
             };
 
             try {
-                await axios.post(DISCORD_WEBHOOK_URL, embedPayload);
-                console.log(`✉️ 已發送單筆警報 (${alert.alertType})：${alert.player}`);
+                const res = await axios.post(`${DISCORD_WEBHOOK_URL}?wait=true`, embedPayload);
+                const sentId = res.data?.id;
+                if (sentId) {
+                    alertMessages.push({
+                        messageId: sentId,
+                        recordKey: alert.recordKey,
+                        createdAt: new Date().toISOString()
+                    });
+                    saveAlertMessages(alertMessages);
+                }
+                console.log(`✉️ 已發送單筆警報 (${alert.alertType})：${alert.player}${sentId ? `（ID: ${sentId}）` : ''}`);
                 await new Promise(r => setTimeout(r, 1000));
             } catch (err) {
                 console.error(`❌ 單筆警報發送失敗 (${alert.player}):`, err.response?.data || err.message);
