@@ -32,9 +32,9 @@ jobs:
           ENEMY_LOCAL_MESSAGE_ID: ${{ secrets.ENEMY_LOCAL_MESSAGE_ID }}
         run: node scripts/check_transfers.js
 
-      - name: 5. 儲存已通知紀錄回 GitHub (避免單筆警報重複推播)
+      - name: 5. 儲存已通知紀錄與單筆訊息 ID 回 GitHub
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add data/notified_history.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: update notified transfer history" && git push)
+          git add data/notified_history.json data/alert_messages.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: update notified transfer history and alert messages" && git push)
