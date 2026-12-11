@@ -470,7 +470,7 @@ async function run() {
         : '目前監控伺服器無人員移出紀錄';
 
     const dashboardPayload = {
-        username: "SkyNet 移民雷達",
+        username: "天堂M 移民雷達",
         embeds: [
             {
                 title: "📡 本週移民監控狀態看板",
@@ -516,14 +516,14 @@ async function run() {
         : '目前各伺服器百大中未發現設定的敵盟名單人員';
 
     const enemyLocalPayload = {
-        username: "SkyNet 百大敵盟雷達",
+        username: "天堂M 百大雷達",
         content: formatAsCopyCodeBlock(exportLine),
         embeds: [
             {
-                title: "⚔️ 本服百大敵盟監控看板",
+                title: "⚔️ 本週百大監控狀態看板",
                 color: 15158332,
                 description:
-                    `📡 最後巡檢：<t:${nowUnix}:R>\n` +
+                    `📡 最後更新：<t:${nowUnix}:R>\n` +
                     `🗺️ 巡檢區間：**${localEnemyScan.scannedZonesCount}** 區（**${localEnemyScan.scannedServersCount}** 個伺服器）\n` +
                     `🚨 敵盟上榜人數：**${localEnemyScan.matchedEnemies.length}** 人\n` +
                     `🛡️ 敵盟清單：\`${enemiesConfig.enemyClans.join(', ') || '無'}\``
