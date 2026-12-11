@@ -73,18 +73,38 @@ function formatAsCopyCodeBlock(text, maxInnerLength = MAX_COPY_INNER_LENGTH) {
     return `\`\`\`\n${safeText}\n\`\`\``;
 }
 
+// 防呆讀取 enemies.json：自動清理尾隨逗號，並防止格式錯誤導致腳本中斷
 function loadEnemiesConfig() {
     if (!fs.existsSync(ENEMIES_FILE)) {
         return { matchMode: 'includes', enemyClans: [], ignorePlayers: [] };
     }
-    const raw = JSON.parse(fs.readFileSync(ENEMIES_FILE, 'utf8'));
+
+    const rawText = fs.readFileSync(ENEMIES_FILE, 'utf8');
+    let raw;
+    try {
+        raw = JSON.parse(rawText);
+    } catch (err) {
+        console.warn('⚠️ enemies.json 格式有誤（可能多打了逗號），嘗試自動修正後重新解析:', err.message);
+        try {
+            // 移除 UTF-8 BOM 與陣列/物件結尾多餘的尾隨逗號
+            const cleanedText = rawText
+                .replace(/^\uFEFF/, '')
+                .replace(/,\s*([\]}])/g, '$1');
+            raw = JSON.parse(cleanedText);
+            console.log('✅ enemies.json 已自動容錯解析成功（建議有空仍可補刪該逗號）。');
+        } catch (retryErr) {
+            console.error('❌ enemies.json 無法解析，將暫以空名單執行以避免中斷主流程:', retryErr.message);
+            return { matchMode: 'includes', enemyClans: [], ignorePlayers: [] };
+        }
+    }
+
     return {
-        matchMode: raw.matchMode || 'includes',
-        enemyClans: Array.isArray(raw.enemyClans)
-            ? raw.enemyClans.map(s => s.trim()).filter(Boolean)
+        matchMode: raw?.matchMode || 'includes',
+        enemyClans: Array.isArray(raw?.enemyClans)
+            ? raw.enemyClans.map(s => String(s).trim()).filter(Boolean)
             : [],
-        ignorePlayers: Array.isArray(raw.ignorePlayers)
-            ? raw.ignorePlayers.map(s => s.trim()).filter(Boolean)
+        ignorePlayers: Array.isArray(raw?.ignorePlayers)
+            ? raw.ignorePlayers.map(s => String(s).trim()).filter(Boolean)
             : []
     };
 }
@@ -398,7 +418,13 @@ async function run() {
         await deleteStoredSingleAlerts();
         notifiedHistory = [];
     } else if (fs.existsSync(HISTORY_FILE)) {
-        notifiedHistory = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
+        try {
+            const parsedHistory = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
+            notifiedHistory = Array.isArray(parsedHistory) ? parsedHistory : [];
+        } catch (err) {
+            console.warn('⚠️ notified_history.json 解析失敗，將重新建立:', err.message);
+            notifiedHistory = [];
+        }
     } else {
         notifiedHistory = [];
     }
