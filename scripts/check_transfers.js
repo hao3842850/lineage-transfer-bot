@@ -5,7 +5,7 @@ const path = require('path');
 
 // ================= 設定區 =================
 const TARGET_URL = 'https://helper.lineagem.cc/id/';
-const WATCH_SERVERS = ['伊娃', '殷海薩','戰爭之神'];
+const WATCH_SERVERS = ['伊娃', '殷海薩', '戰爭之神'];
 const TARGET_ZONES = ['七區'];
 
 const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
@@ -16,6 +16,10 @@ const HISTORY_FILE = path.join(__dirname, '../data/notified_history.json');
 const ALERT_MESSAGES_FILE = path.join(__dirname, '../data/alert_messages.json');
 const ENEMIES_FILE = path.join(__dirname, '../data/enemies.json');
 const EXPORT_FILE = path.join(__dirname, '../data/enemy_export.txt');
+
+const MAX_DASHBOARD_ROWS = 20;
+const MAX_EMBED_DESC = 3900;
+const MAX_COPY_INNER_LENGTH = 1980;
 // ==========================================
 
 function formatTwTimestamp(date = new Date()) {
@@ -64,7 +68,7 @@ function buildExportLine(matchedEnemies, timestampStr) {
 }
 
 // 包成單一完整文字框（```...```），並確保不超過 Discord content 2000 字元上限
-function formatAsCopyCodeBlock(text, maxInnerLength = 1980) {
+function formatAsCopyCodeBlock(text, maxInnerLength = MAX_COPY_INNER_LENGTH) {
     const safeText = (text || '').slice(0, maxInnerLength);
     return `\`\`\`\n${safeText}\n\`\`\``;
 }
@@ -347,14 +351,14 @@ async function run() {
     // 1. 讀取已通知過的歷史紀錄，並處理「每週三 18:00 重置」邏輯
     let notifiedHistory = [];
     const now = new Date();
-    const twTime = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Taipei" }));
+    const twTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
     const dayOfWeek = twTime.getDay();
     const hour = twTime.getHours();
 
     let shouldReset = false;
     if (fs.existsSync(HISTORY_FILE)) {
         const stats = fs.statSync(HISTORY_FILE);
-        const fileMtime = new Date(stats.mtime.toLocaleString("en-US", { timeZone: "Asia/Taipei" }));
+        const fileMtime = new Date(stats.mtime.toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
 
         if (dayOfWeek === 3 && hour >= 18) {
             const wednesday18 = new Date(twTime);
@@ -455,42 +459,53 @@ async function run() {
         }
     }
 
-    // 原功能 動作 A：原地更新【戰情狀態看板】
+    // 原功能 動作 A：原地更新【戰情狀態看板】（優化版面與筆數上限提示）
     const nowUnix = Math.floor(Date.now() / 1000);
+
     const incomingText = incomingList.length > 0
-        ? incomingList.slice(0, 15).map(item =>
-            `🔴 **${item.player}** (${item.job}) ➔ 進入【${item.targetServer}】 *(原: ${item.prevServer})*`
-          ).join('\n')
-        : '目前監控伺服器無新增移入紀錄';
+        ? [
+            ...incomingList.slice(0, MAX_DASHBOARD_ROWS).map(item =>
+                `🔴 **${item.player}** \`${item.job || '未知職業'}\`｜\`${item.prevServer}\` ➔ **【${item.targetServer}】**`
+            ),
+            ...(incomingList.length > MAX_DASHBOARD_ROWS
+                ? [`> *… 還有 **${incomingList.length - MAX_DASHBOARD_ROWS}** 筆移入紀錄未展開*`]
+                : [])
+        ].join('\n')
+        : '> *目前監控伺服器無新增移入紀錄*';
 
     const outgoingText = outgoingList.length > 0
-        ? outgoingList.slice(0, 15).map(item =>
-            `🟡 **${item.player}** (${item.job}) ➔ 離開【${item.prevServer}】前往【${item.targetServer}】`
-          ).join('\n')
-        : '目前監控伺服器無人員移出紀錄';
+        ? [
+            ...outgoingList.slice(0, MAX_DASHBOARD_ROWS).map(item =>
+                `🟡 **${item.player}** \`${item.job || '未知職業'}\`｜**【${item.prevServer}】** ➔ \`${item.targetServer}\``
+            ),
+            ...(outgoingList.length > MAX_DASHBOARD_ROWS
+                ? [`> *… 還有 **${outgoingList.length - MAX_DASHBOARD_ROWS}** 筆移出紀錄未展開*`]
+                : [])
+        ].join('\n')
+        : '> *目前監控伺服器無人員移出紀錄*';
 
     const dashboardPayload = {
-        username: "天堂M 移民雷達",
+        username: '天堂M 移民雷達',
         embeds: [
             {
-                title: "📡 本週移民監控狀態看板",
-                color: 5763719,
-                description:
-                    `📡 雷達掃描狀態：最後更新 <t:${nowUnix}:R>\n` +
-                    `📊 全服總移民數：**${transfers.length}** 筆 | 監控相關：**${incomingList.length + outgoingList.length}** 筆\n` +
-                    `🔍 看板限定伺服器：\`${WATCH_SERVERS.join(', ')}\`\n` +
-                    `🔴移入名單 🟡移出名單`
+                title: '📡 本週移民監控狀態看板',
+                color: 3447003,
+                description: [
+                    `🕒 **最後更新**：<t:${nowUnix}:R>（<t:${nowUnix}:t>）`,
+                    `📊 **統計總覽**：全服 **${transfers.length}** 筆 ｜ 監控相關 **${incomingList.length + outgoingList.length}** 筆（🔴 移入 **${incomingList.length}** ／ 🟡 移出 **${outgoingList.length}**）`,
+                    `🎯 **監控伺服器**：\`${WATCH_SERVERS.join(' · ')}\``
+                ].join('\n')
             },
             {
-                title: `🚨 移入總覽（共 ${incomingList.length} 筆）`,
-                color: 15105570,
+                title: `🔴 移入監控總覽（共 ${incomingList.length} 筆）`,
+                color: 15158332,
                 description: incomingText
             },
             {
-                title: `⚠️ 移出總覽（共 ${outgoingList.length} 筆）`,
-                color: 15418782,
+                title: `🟡 移出監控總覽（共 ${outgoingList.length} 筆）`,
+                color: 16763904,
                 description: outgoingText,
-                footer: { text: "Transfer Radar 狀態看板 • 自動原地更新" },
+                footer: { text: 'LineageM Transfer Radar • 每週三 18:00 自動重置' },
                 timestamp: new Date().toISOString()
             }
         ]
@@ -500,39 +515,53 @@ async function run() {
 
     // 新功能 動作：原地更新【本服百大敵盟看板】（上方為完整可複製文字框）
     const groupedEnemies = localEnemyScan.matchedEnemies.reduce((acc, person) => {
-        const key = `${person.zone || '未知區'}｜${person.server || '未知服'}`;
+        const key = `${person.zone || '未知區'}・${person.server || '未知服'}`;
         if (!acc[key]) acc[key] = [];
         acc[key].push(person);
         return acc;
     }, {});
 
-    const enemyListText = Object.keys(groupedEnemies).length > 0
-        ? Object.entries(groupedEnemies).map(([serverTitle, members]) => {
-            const lines = members.map(m =>
-                `⚔️ ${m.rank ? `#${m.rank} ` : ''}**${m.player}** (${m.job})｜血盟：\`${m.clan}\``
-            ).join('\n');
-            return `**📍 ${serverTitle} (${members.length} 人)**\n${lines}`;
-        }).join('\n\n').slice(0, 3800)
-        : '目前各伺服器百大中未發現設定的敵盟名單人員';
+    let rawEnemyListText = '目前巡檢伺服器百大中未發現設定的敵盟人員';
+    if (Object.keys(groupedEnemies).length > 0) {
+        const blocks = Object.entries(groupedEnemies).map(([serverTitle, members]) => {
+            const lines = members.map(m => {
+                const rankBadge = m.rank ? `\`#${String(m.rank).padStart(2, '0')}\` ` : '';
+                return `${rankBadge}**${m.player}** *(${m.job || '未知'})* — 血盟 \`${m.clan}\``;
+            }).join('\n');
+            return `▸ **${serverTitle}**（${members.length} 人）\n${lines}`;
+        });
+        rawEnemyListText = blocks.join('\n\n');
+    }
+
+    const enemyListText = rawEnemyListText.length > MAX_EMBED_DESC
+        ? `${rawEnemyListText.slice(0, MAX_EMBED_DESC - 30)}\n\n> *… 名單過長已自動截斷*`
+        : rawEnemyListText;
+
+    const enemyClanDisplay = enemiesConfig.enemyClans.length > 0
+        ? `\`${enemiesConfig.enemyClans.join('、')}\`（${enemiesConfig.matchMode === 'exact' ? '完全比對' : '包含比對'}）`
+        : '`未設定`';
+
+    const copyCodeBlock = formatAsCopyCodeBlock(exportLine, MAX_COPY_INNER_LENGTH);
 
     const enemyLocalPayload = {
-        username: "天堂M 百大雷達",
-        content: formatAsCopyCodeBlock(exportLine),
+        username: '天堂M 百大雷達',
+        content: copyCodeBlock,
         embeds: [
             {
-                title: "⚔️ 本週百大監控狀態看板",
-                color: 15158332,
-                description:
-                    `📡 最後更新：<t:${nowUnix}:R>\n` +
-                    `🗺️ 巡檢區間：**${localEnemyScan.scannedZonesCount}** 區（**${localEnemyScan.scannedServersCount}** 個伺服器）\n` +
-                    `🚨 敵盟上榜人數：**${localEnemyScan.matchedEnemies.length}** 人\n` +
-                    `🛡️ 敵盟清單：\`${enemiesConfig.enemyClans.join(', ') || '無'}\``
+                title: '⚔️ 本週百大敵盟監控看板',
+                color: 15105570,
+                description: [
+                    `🕒 **最後更新**：<t:${nowUnix}:R>（<t:${nowUnix}:t>）`,
+                    `🗺️ **巡檢範圍**：**${localEnemyScan.scannedZonesCount}** 區 ／ **${localEnemyScan.scannedServersCount}** 個伺服器`,
+                    `🚨 **敵盟上榜**：**${localEnemyScan.matchedEnemies.length}** 人`,
+                    `🛡️ **敵盟條件**：${enemyClanDisplay}`
+                ].join('\n')
             },
             {
-                title: `📋 敵盟上榜名單（共 ${localEnemyScan.matchedEnemies.length} 人）`,
-                color: 15105570,
+                title: `📋 敵盟上榜明細（共 ${localEnemyScan.matchedEnemies.length} 人）`,
+                color: 15158332,
                 description: enemyListText,
-                footer: { text: "Local Top100 Enemy Radar • 訊息原地更新" },
+                footer: { text: 'Local Top100 Enemy Radar • 訊息原地更新' },
                 timestamp: new Date().toISOString()
             }
         ]
@@ -547,25 +576,28 @@ async function run() {
 
         for (const alert of newAlerts) {
             const isIncoming = alert.alertType === 'IN';
-            const renamedText = alert.prevName && alert.prevName !== alert.player
-                ? `原名 \`${alert.prevName}\` ➔ 改名`
-                : `原名 \`${alert.prevName || '無'}\`（未改名）`;
+            const hasRenamed = Boolean(alert.prevName && alert.prevName !== alert.player);
+            const renamedText = hasRenamed
+                ? `🔄 已改名（原名 \`${alert.prevName}\`）`
+                : `未改名（\`${alert.prevName || alert.player}\`）`;
 
             const embedPayload = {
-                username: "天堂M 移民警報",
+                username: '天堂M 移民警報',
                 embeds: [
                     {
                         author: {
                             name: isIncoming
-                                ? `🔴 移入【${alert.targetServer}】`
-                                : `🟡 移出【${alert.prevServer}】`
+                                ? `🔴 移入監控伺服器【${alert.targetServer}】`
+                                : `🟡 移出監控伺服器【${alert.prevServer}】`
                         },
-                        title: `👤 ${alert.player}  ｜  ${alert.job}`,
+                        title: `👤 ${alert.player}  ｜  ${alert.job || '未知職業'}`,
                         color: isIncoming ? 15158332 : 16763904,
-                        description:
-                            `🧭 **路線**：\`${alert.prevServer}\` ➔ \`${alert.targetServer}\`\n` +
-                            `🏷️ **群組**：\`${alert.serverGroup || '無'}\`　｜　📝 **名稱**：${renamedText}`,
-                        footer: { text: "天堂M 單筆即時警報" },
+                        description: [
+                            `🧭 **移轉路線**：\`${alert.prevServer}\` ➔ \`${alert.targetServer}\``,
+                            `🏷️ **所屬群組**：\`${alert.serverGroup || '無'}\``,
+                            `📝 **角色名稱**：${renamedText}`
+                        ].join('\n'),
+                        footer: { text: '天堂M 單筆即時警報' },
                         timestamp: new Date().toISOString()
                     }
                 ]
@@ -604,3 +636,6 @@ async function run() {
 }
 
 run();
+```[cite: 4]
+
+你可以直接把這整段貼進 `scripts/check_transfers.js`，接著手動觸發一次 GitHub Actions（`workflow_dispatch`）測試實際更新到 Discord 頻道上的效果[cite: 4, 6]。測試完後如果還想調整任何欄位、排序或格式，隨時告訴我！
