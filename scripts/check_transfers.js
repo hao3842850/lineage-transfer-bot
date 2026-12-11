@@ -75,13 +75,16 @@ function formatAsCopyCodeBlock(text, maxInnerLength = MAX_COPY_INNER_LENGTH) {
 
 function loadEnemiesConfig() {
     if (!fs.existsSync(ENEMIES_FILE)) {
-        return { matchMode: 'includes', enemyClans: [] };
+        return { matchMode: 'includes', enemyClans: [], ignorePlayers: [] };
     }
     const raw = JSON.parse(fs.readFileSync(ENEMIES_FILE, 'utf8'));
     return {
         matchMode: raw.matchMode || 'includes',
         enemyClans: Array.isArray(raw.enemyClans)
             ? raw.enemyClans.map(s => s.trim()).filter(Boolean)
+            : [],
+        ignorePlayers: Array.isArray(raw.ignorePlayers)
+            ? raw.ignorePlayers.map(s => s.trim()).filter(Boolean)
             : []
     };
 }
@@ -97,6 +100,20 @@ function matchEnemyClan(clanName, enemiesConfig) {
         if (hit) return enemy;
     }
     return null;
+}
+
+function isIgnoredPlayer(playerName, enemiesConfig) {
+    const cleanPlayer = (playerName || '').trim();
+    if (!cleanPlayer) return false;
+    return enemiesConfig.ignorePlayers.includes(cleanPlayer);
+}
+
+function getRankThreatIcon(rankStr) {
+    const num = parseInt(rankStr, 10);
+    if (Number.isNaN(num)) return '🔹';
+    if (num <= 10) return '🔥';
+    if (num <= 50) return '⚔️';
+    return '🔹';
 }
 
 function loadAlertMessages() {
@@ -322,9 +339,15 @@ async function scanEnemyInLocalTop100(page, enemiesConfig) {
     }
 
     const matchedEnemies = [];
+    let filteredCount = 0;
+
     for (const row of allLocalRows) {
         const hitClan = matchEnemyClan(row.clan, enemiesConfig);
         if (hitClan) {
+            if (isIgnoredPlayer(row.player, enemiesConfig)) {
+                filteredCount++;
+                continue;
+            }
             matchedEnemies.push({
                 ...row,
                 matchedClan: hitClan
@@ -336,6 +359,7 @@ async function scanEnemyInLocalTop100(page, enemiesConfig) {
         scannedZonesCount: TARGET_ZONES.length,
         scannedServersCount: scannedServerKeys.size,
         totalRowsCount: allLocalRows.length,
+        filteredCount,
         matchedEnemies
     };
 }
@@ -410,23 +434,27 @@ async function run() {
 
     console.log(`📊 共抓取到 ${transfers.length} 筆移民資料。`);
 
-    // 新功能：巡檢「本服百大」指定分區各伺服器敵盟名單
+    // 新功能：巡檢「本服百大」指定分區各伺服器敵盟名單（自動排除低威脅玩家）
     let localEnemyScan = {
         scannedZonesCount: 0,
         scannedServersCount: 0,
         totalRowsCount: 0,
+        filteredCount: 0,
         matchedEnemies: []
     };
     try {
         localEnemyScan = await scanEnemyInLocalTop100(page, enemiesConfig);
-        console.log(`⚔️ 本服百大巡檢完成：巡檢 ${localEnemyScan.scannedServersCount} 個伺服器，命中 ${localEnemyScan.matchedEnemies.length} 位敵盟人員。`);
+        console.log(
+            `⚔️ 本服百大巡檢完成：巡檢 ${localEnemyScan.scannedServersCount} 個伺服器，` +
+            `顯示 ${localEnemyScan.matchedEnemies.length} 位敵盟人員（已排除 ${localEnemyScan.filteredCount} 位低威脅玩家）。`
+        );
     } catch (err) {
         console.error('❌ 本服百大巡檢失敗:', err.message);
     }
 
     await browser.close();
 
-    // 產生指定格式的匯出字串並寫入檔案
+    // 產生指定格式的匯出字串並寫入檔案（已排除低威脅玩家）
     const tsStr = formatTwTimestamp(now);
     const exportLine = buildExportLine(localEnemyScan.matchedEnemies, tsStr);
     console.log(`📄 匯出格式：${exportLine}`);
@@ -459,7 +487,7 @@ async function run() {
         }
     }
 
-    // 原功能 動作 A：原地更新【戰情狀態看板】（優化版面與筆數上限提示）
+    // 原功能 動作 A：原地更新【戰情狀態看板】
     const nowUnix = Math.floor(Date.now() / 1000);
 
     const incomingText = incomingList.length > 0
@@ -513,7 +541,7 @@ async function run() {
 
     transferMessageId = await sendOrPatchMessage(transferMessageId, dashboardPayload, '戰情狀態看板');
 
-    // 新功能 動作：原地更新【本服百大敵盟看板】（上方為完整可複製文字框）
+    // 新功能 動作：原地更新【本服百大敵盟看板】（上方為完整可複製文字框 + 圖案標記與圖例）
     const groupedEnemies = localEnemyScan.matchedEnemies.reduce((acc, person) => {
         const key = `${person.zone || '未知區'}・${person.server || '未知服'}`;
         if (!acc[key]) acc[key] = [];
@@ -521,16 +549,19 @@ async function run() {
         return acc;
     }, {});
 
-    let rawEnemyListText = '目前巡檢伺服器百大中未發現設定的敵盟人員';
+    const legendLine = '> **圖案說明**：🔥 前 10 名主力 ｜ ⚔️ 第 11–50 名中堅 ｜ 🔹 第 51–100 名一般';
+
+    let rawEnemyListText = `${legendLine}\n\n目前巡檢伺服器百大中未發現需顯示的敵盟人員`;
     if (Object.keys(groupedEnemies).length > 0) {
         const blocks = Object.entries(groupedEnemies).map(([serverTitle, members]) => {
             const lines = members.map(m => {
+                const threatIcon = getRankThreatIcon(m.rank);
                 const rankBadge = m.rank ? `\`#${String(m.rank).padStart(2, '0')}\` ` : '';
-                return `${rankBadge}**${m.player}** *(${m.job || '未知'})* — 血盟 \`${m.clan}\``;
+                return `${threatIcon} ${rankBadge}**${m.player}** *(${m.job || '未知'})* — 血盟 \`${m.clan}\``;
             }).join('\n');
             return `▸ **${serverTitle}**（${members.length} 人）\n${lines}`;
         });
-        rawEnemyListText = blocks.join('\n\n');
+        rawEnemyListText = `${legendLine}\n\n${blocks.join('\n\n')}`;
     }
 
     const enemyListText = rawEnemyListText.length > MAX_EMBED_DESC
@@ -553,15 +584,15 @@ async function run() {
                 description: [
                     `🕒 **最後更新**：<t:${nowUnix}:R>（<t:${nowUnix}:t>）`,
                     `🗺️ **巡檢範圍**：**${localEnemyScan.scannedZonesCount}** 區 ／ **${localEnemyScan.scannedServersCount}** 個伺服器`,
-                    `🚨 **敵盟上榜**：**${localEnemyScan.matchedEnemies.length}** 人`,
+                    `🚨 **顯示敵盟**：**${localEnemyScan.matchedEnemies.length}** 人（🙈 已過濾低威脅：**${localEnemyScan.filteredCount}** 人）`,
                     `🛡️ **敵盟條件**：${enemyClanDisplay}`
                 ].join('\n')
             },
             {
-                title: `📋 敵盟上榜明細（共 ${localEnemyScan.matchedEnemies.length} 人）`,
+                title: `📋 敵盟上榜名單（共 ${localEnemyScan.matchedEnemies.length} 人）`,
                 color: 15158332,
                 description: enemyListText,
-                footer: { text: 'Local Top100 Enemy Radar • 訊息原地更新' },
+                footer: { text: 'Local Top100 Enemy Radar • 已自動隱藏排除名單' },
                 timestamp: new Date().toISOString()
             }
         ]
@@ -636,6 +667,3 @@ async function run() {
 }
 
 run();
-```[cite: 4]
-
-你可以直接把這整段貼進 `scripts/check_transfers.js`，接著手動觸發一次 GitHub Actions（`workflow_dispatch`）測試實際更新到 Discord 頻道上的效果[cite: 4, 6]。測試完後如果還想調整任何欄位、排序或格式，隨時告訴我！
