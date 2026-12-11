@@ -86,12 +86,11 @@ function loadEnemiesConfig() {
     } catch (err) {
         console.warn('⚠️ enemies.json 格式有誤（可能多打了逗號），嘗試自動修正後重新解析:', err.message);
         try {
-            // 移除 UTF-8 BOM 與陣列/物件結尾多餘的尾隨逗號
             const cleanedText = rawText
                 .replace(/^\uFEFF/, '')
                 .replace(/,\s*([\]}])/g, '$1');
             raw = JSON.parse(cleanedText);
-            console.log('✅ enemies.json 已自動容錯解析成功（建議有空仍可補刪該逗號）。');
+            console.log('✅ enemies.json 已自動容錯解析成功。');
         } catch (retryErr) {
             console.error('❌ enemies.json 無法解析，將暫以空名單執行以避免中斷主流程:', retryErr.message);
             return { matchMode: 'includes', enemyClans: [], ignorePlayers: [] };
@@ -128,8 +127,9 @@ function isIgnoredPlayer(playerName, enemiesConfig) {
     return enemiesConfig.ignorePlayers.includes(cleanPlayer);
 }
 
-function getRankThreatIcon(rankStr) {
-    const num = parseInt(rankStr, 10);
+function getEnemyDisplayIcon(member) {
+    if (member?.isLowThreat) return '💤';
+    const num = parseInt(member?.rank, 10);
     if (Number.isNaN(num)) return '🔹';
     if (num <= 10) return '🔥';
     if (num <= 50) return '⚔️';
@@ -358,20 +358,28 @@ async function scanEnemyInLocalTop100(page, enemiesConfig) {
         }
     }
 
-    const matchedEnemies = [];
-    let filteredCount = 0;
+    // allMatchedEnemies：完整上榜名單（含低威脅標記，顯示於 📋 敵盟上榜名單）
+    // activeMatchedEnemies：排除低威脅後的名單（用於上方可複製字串與匯出檔）
+    const allMatchedEnemies = [];
+    const activeMatchedEnemies = [];
+    let lowThreatCount = 0;
 
     for (const row of allLocalRows) {
         const hitClan = matchEnemyClan(row.clan, enemiesConfig);
         if (hitClan) {
-            if (isIgnoredPlayer(row.player, enemiesConfig)) {
-                filteredCount++;
-                continue;
+            const lowThreat = isIgnoredPlayer(row.player, enemiesConfig);
+            if (lowThreat) {
+                lowThreatCount++;
             }
-            matchedEnemies.push({
+            const enriched = {
                 ...row,
-                matchedClan: hitClan
-            });
+                matchedClan: hitClan,
+                isLowThreat: lowThreat
+            };
+            allMatchedEnemies.push(enriched);
+            if (!lowThreat) {
+                activeMatchedEnemies.push(enriched);
+            }
         }
     }
 
@@ -379,8 +387,9 @@ async function scanEnemyInLocalTop100(page, enemiesConfig) {
         scannedZonesCount: TARGET_ZONES.length,
         scannedServersCount: scannedServerKeys.size,
         totalRowsCount: allLocalRows.length,
-        filteredCount,
-        matchedEnemies
+        lowThreatCount,
+        allMatchedEnemies,
+        activeMatchedEnemies
     };
 }
 
@@ -460,19 +469,20 @@ async function run() {
 
     console.log(`📊 共抓取到 ${transfers.length} 筆移民資料。`);
 
-    // 新功能：巡檢「本服百大」指定分區各伺服器敵盟名單（自動排除低威脅玩家）
+    // 新功能：巡檢「本服百大」指定分區各伺服器敵盟名單（完整上榜 + 低威脅圖案標記）
     let localEnemyScan = {
         scannedZonesCount: 0,
         scannedServersCount: 0,
         totalRowsCount: 0,
-        filteredCount: 0,
-        matchedEnemies: []
+        lowThreatCount: 0,
+        allMatchedEnemies: [],
+        activeMatchedEnemies: []
     };
     try {
         localEnemyScan = await scanEnemyInLocalTop100(page, enemiesConfig);
         console.log(
             `⚔️ 本服百大巡檢完成：巡檢 ${localEnemyScan.scannedServersCount} 個伺服器，` +
-            `顯示 ${localEnemyScan.matchedEnemies.length} 位敵盟人員（已排除 ${localEnemyScan.filteredCount} 位低威脅玩家）。`
+            `上榜共 ${localEnemyScan.allMatchedEnemies.length} 人（含低威脅標記 ${localEnemyScan.lowThreatCount} 人，主力/一般 ${localEnemyScan.activeMatchedEnemies.length} 人）。`
         );
     } catch (err) {
         console.error('❌ 本服百大巡檢失敗:', err.message);
@@ -480,9 +490,9 @@ async function run() {
 
     await browser.close();
 
-    // 產生指定格式的匯出字串並寫入檔案（已排除低威脅玩家）
+    // 產生指定格式的匯出字串並寫入檔案（預設僅匯出主力/一般目標，不含低威脅）
     const tsStr = formatTwTimestamp(now);
-    const exportLine = buildExportLine(localEnemyScan.matchedEnemies, tsStr);
+    const exportLine = buildExportLine(localEnemyScan.activeMatchedEnemies, tsStr);
     console.log(`📄 匯出格式：${exportLine}`);
 
     const exportDir = path.dirname(EXPORT_FILE);
@@ -567,23 +577,24 @@ async function run() {
 
     transferMessageId = await sendOrPatchMessage(transferMessageId, dashboardPayload, '戰情狀態看板');
 
-    // 新功能 動作：原地更新【本服百大敵盟看板】（上方為完整可複製文字框 + 圖案標記與圖例）
-    const groupedEnemies = localEnemyScan.matchedEnemies.reduce((acc, person) => {
+    // 新功能 動作：原地更新【本服百大敵盟看板】（上方可複製文字框 + 完整敵盟上榜名單含圖案標記與說明）
+    const groupedEnemies = localEnemyScan.allMatchedEnemies.reduce((acc, person) => {
         const key = `${person.zone || '未知區'}・${person.server || '未知服'}`;
         if (!acc[key]) acc[key] = [];
         acc[key].push(person);
         return acc;
     }, {});
 
-    const legendLine = '> **圖案說明**：🔥 前 10 名主力 ｜ ⚔️ 第 11–50 名中堅 ｜ 🔹 第 51–100 名一般';
+    const legendLine = '> **圖案說明**：🔥 前 10 名主力 ｜ ⚔️ 第 11–50 名中堅 ｜ 🔹 第 51–100 名一般 ｜ 💤 低威脅名單';
 
-    let rawEnemyListText = `${legendLine}\n\n目前巡檢伺服器百大中未發現需顯示的敵盟人員`;
+    let rawEnemyListText = `${legendLine}\n\n目前巡檢伺服器百大中未發現敵盟人員`;
     if (Object.keys(groupedEnemies).length > 0) {
         const blocks = Object.entries(groupedEnemies).map(([serverTitle, members]) => {
             const lines = members.map(m => {
-                const threatIcon = getRankThreatIcon(m.rank);
+                const icon = getEnemyDisplayIcon(m);
                 const rankBadge = m.rank ? `\`#${String(m.rank).padStart(2, '0')}\` ` : '';
-                return `${threatIcon} ${rankBadge}**${m.player}** *(${m.job || '未知'})* — 血盟 \`${m.clan}\``;
+                const lowThreatTag = m.isLowThreat ? ' *(低威脅)*' : '';
+                return `${icon} ${rankBadge}**${m.player}** *(${m.job || '未知'})* — 血盟 \`${m.clan}\`${lowThreatTag}`;
             }).join('\n');
             return `▸ **${serverTitle}**（${members.length} 人）\n${lines}`;
         });
@@ -610,15 +621,15 @@ async function run() {
                 description: [
                     `🕒 **最後更新**：<t:${nowUnix}:R>（<t:${nowUnix}:t>）`,
                     `🗺️ **巡檢範圍**：**${localEnemyScan.scannedZonesCount}** 區 ／ **${localEnemyScan.scannedServersCount}** 個伺服器`,
-                    `🚨 **顯示敵盟**：**${localEnemyScan.matchedEnemies.length}** 人（🙈 已過濾低威脅：**${localEnemyScan.filteredCount}** 人）`,
+                    `🚨 **上榜總數**：**${localEnemyScan.allMatchedEnemies.length}** 人（💤 低威脅標記：**${localEnemyScan.lowThreatCount}** 人）`,
                     `🛡️ **敵盟條件**：${enemyClanDisplay}`
                 ].join('\n')
             },
             {
-                title: `📋 敵盟上榜名單（共 ${localEnemyScan.matchedEnemies.length} 人）`,
+                title: `📋 敵盟上榜名單（共 ${localEnemyScan.allMatchedEnemies.length} 人）`,
                 color: 15158332,
                 description: enemyListText,
-                footer: { text: 'Local Top100 Enemy Radar • 已自動隱藏排除名單' },
+                footer: { text: 'Local Top100 Enemy Radar • 完整顯示含低威脅標記' },
                 timestamp: new Date().toISOString()
             }
         ]
