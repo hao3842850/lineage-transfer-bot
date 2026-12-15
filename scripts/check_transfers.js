@@ -12,10 +12,53 @@ const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
 let transferMessageId = process.env.DISCORD_MESSAGE_ID || '1572627216464871475';
 let enemyLocalMessageId = process.env.ENEMY_LOCAL_MESSAGE_ID || '1578635994075242513';
 
+// 個人監視器獨立設定（直接寫死，亦可由環境變數覆蓋）
+const PERSONAL_WEBHOOK_URL = process.env.PERSONAL_WEBHOOK_URL || 'https://discord.com/api/webhooks/1582226396753694901/HhDZtnDcvJgye3KJI7RbjSWedjYlDaSBTVftbyz0_a2CUVIR6g6he4d47Th6qEug-WJM';
+let personalDashboardMessageId = process.env.PERSONAL_DASHBOARD_MESSAGE_ID || '你的個人監視器看板_MESSAGE_ID';
+
+const PERSONAL_TARGETS = [
+    {
+        zone: '一區',
+        server: '月亮女神',
+        job: '法師',
+        name: '月光下漫步',
+        title: '刀劍'
+    },
+    {
+        zone: '三區',
+        server: '水蛇',
+        job: '騎士',
+        name: '鼎富家',
+        title: 'G8'
+    },
+    {
+        zone: '十區',
+        server: '海陸拜',
+        job: '雷神',
+        name: '⿁嚇死你',
+        title: '嚇死你'
+    },
+    {
+        zone: '十區',
+        server: '海陸拜',
+        job: '雷神',
+        name: '終止蕉易',
+        title: '老福'
+    },
+    {
+        zone: '七區',
+        server: '伊娃',
+        job: '法師',
+        name: '逐浪如騁',
+        title: '逐浪'
+    }
+];
+
 const HISTORY_FILE = path.join(__dirname, '../data/notified_history.json');
 const ALERT_MESSAGES_FILE = path.join(__dirname, '../data/alert_messages.json');
 const ENEMIES_FILE = path.join(__dirname, '../data/enemies.json');
 const EXPORT_FILE = path.join(__dirname, '../data/enemy_export.txt');
+const PERSONAL_HISTORY_FILE = path.join(__dirname, '../data/personal_name_changes.json');
 
 const MAX_DASHBOARD_ROWS = 20;
 const MAX_EMBED_DESC = 3900;
@@ -157,6 +200,42 @@ function saveAlertMessages(list) {
     fs.writeFileSync(ALERT_MESSAGES_FILE, JSON.stringify(list, null, 2), 'utf8');
 }
 
+function loadPersonalHistory() {
+    if (!fs.existsSync(PERSONAL_HISTORY_FILE)) {
+        return [];
+    }
+    try {
+        const rawText = fs.readFileSync(PERSONAL_HISTORY_FILE, 'utf8')
+            .replace(/^\uFEFF/, '')
+            .replace(/,\s*([\]}])/g, '$1');
+        const data = JSON.parse(rawText);
+        return Array.isArray(data) ? data : [];
+    } catch (err) {
+        console.error('⚠️ 讀取個人名稱變動紀錄失敗，將以空清單處理:', err.message);
+        return [];
+    }
+}
+
+function savePersonalHistory(list) {
+    const dir = path.dirname(PERSONAL_HISTORY_FILE);
+    if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(PERSONAL_HISTORY_FILE, JSON.stringify(list, null, 2), 'utf8');
+}
+
+function isPersonalWebhookReady(url) {
+    return Boolean(
+        url &&
+        /^https?:\/\//i.test(String(url).trim()) &&
+        !String(url).includes('你的個人監視器_WEBHOOK_URL')
+    );
+}
+
+function isValidMessageId(msgId) {
+    return Boolean(msgId && /^\d+$/.test(String(msgId).trim()));
+}
+
 async function deleteStoredSingleAlerts() {
     const storedAlerts = loadAlertMessages();
     if (storedAlerts.length === 0) {
@@ -190,10 +269,12 @@ async function deleteStoredSingleAlerts() {
     saveAlertMessages(remaining);
 }
 
-async function sendOrPatchMessage(currentId, payload, label) {
+async function sendOrPatchMessage(currentId, payload, label, webhookUrl = DISCORD_WEBHOOK_URL) {
+    if (!webhookUrl) return '';
+
     if (!currentId) {
         try {
-            const res = await axios.post(`${DISCORD_WEBHOOK_URL}?wait=true`, payload);
+            const res = await axios.post(`${webhookUrl}?wait=true`, payload);
             const newId = res.data?.id || '';
             console.log(`🆕 ${label} 尚無第一則訊息，已先傳送（ID: ${newId}）`);
             return newId;
@@ -204,7 +285,7 @@ async function sendOrPatchMessage(currentId, payload, label) {
     }
 
     try {
-        await axios.patch(`${DISCORD_WEBHOOK_URL}/messages/${currentId}`, payload);
+        await axios.patch(`${webhookUrl}/messages/${currentId}`, payload);
         console.log(`✅ ${label} 已原地更新（ID: ${currentId}）`);
         return currentId;
     } catch (err) {
@@ -391,6 +472,169 @@ async function scanEnemyInLocalTop100(page, enemiesConfig) {
         allMatchedEnemies,
         activeMatchedEnemies
     };
+}
+
+// 個人監視器（觀察本週移民）：原地更新看板 + 名稱變動單筆通知
+async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
+    if (!isPersonalWebhookReady(PERSONAL_WEBHOOK_URL)) {
+        return;
+    }
+
+    let notifiedChanges = shouldReset ? [] : loadPersonalHistory();
+    const targets = Array.isArray(PERSONAL_TARGETS) ? PERSONAL_TARGETS : [];
+
+    const statusLines = [];
+    const nameChangeAlerts = [];
+
+    for (const target of targets) {
+        const currentName = String(target.name || '').trim();
+        if (!currentName) continue;
+
+        const zoneText = String(target.zone || '未填分區').trim();
+        const serverText = String(target.server || '').trim();
+        const jobText = String(target.job || '').trim();
+        const titleText = String(target.title || '無稱號').trim();
+
+        // 1. 直接以目前名字（或移民紀錄的 prevName）比對本週移民
+        let matchedRows = transfers.filter(row => {
+            const matchName = row.player === currentName || (row.prevName && row.prevName === currentName);
+            if (!matchName) return false;
+            if (!serverText) return true;
+            return row.targetServer === serverText || row.prevServer === serverText;
+        });
+
+        let inferredOldName = '';
+
+        // 2. 若沒直接對到，嘗試從同伺服器 / 相同轉移路線 / 同職業中找出疑似改名紀錄
+        if (matchedRows.length === 0) {
+            const candidates = transfers.filter(row => {
+                if (!row.prevName || row.prevName === row.player) return false;
+                const serverOk = !serverText || row.targetServer === serverText || row.prevServer === serverText;
+                const jobOk = !jobText || row.job === jobText;
+                return serverOk && jobOk;
+            });
+
+            if (candidates.length > 0) {
+                matchedRows = candidates.slice(0, 1);
+                inferredOldName = currentName;
+            }
+        }
+
+        if (matchedRows.length === 0) {
+            statusLines.push(
+                `▫️ **${currentName}** \`[${titleText}]\`（${zoneText}・${serverText || '不限服'}・${jobText || '未知職業'}）— 本週移民無紀錄`
+            );
+            continue;
+        }
+
+        for (const row of matchedRows) {
+            const tableRenamed = Boolean(row.prevName && row.prevName !== row.player);
+            const nameChanged = tableRenamed || Boolean(inferredOldName);
+            const beforeName = inferredOldName || row.prevName || currentName;
+            const afterName = row.player;
+
+            if (nameChanged) {
+                statusLines.push(
+                    `🔔 **${afterName}** \`[${titleText}]\`（${zoneText}・${serverText || row.targetServer}・${row.job || jobText || '未知職業'}）— 🔄 名稱變動 \`${beforeName}\` ➔ **${afterName}**`
+                );
+
+                const changeKey = `${titleText}_${beforeName}_${afterName}_${row.prevServer}_${row.targetServer}`;
+                if (!notifiedChanges.includes(changeKey)) {
+                    notifiedChanges.push(changeKey);
+                    nameChangeAlerts.push({
+                        zone: zoneText,
+                        server: serverText || row.targetServer,
+                        job: row.job || jobText || '未知職業',
+                        title: titleText,
+                        beforeName,
+                        afterName,
+                        prevServer: row.prevServer,
+                        targetServer: row.targetServer,
+                        serverGroup: row.serverGroup
+                    });
+                }
+            } else {
+                statusLines.push(
+                    `🔹 **${afterName}** \`[${titleText}]\`（${zoneText}・${serverText || row.targetServer}・${row.job || jobText || '未知職業'}）— 本週移民 \`${row.prevServer}\` ➔ \`${row.targetServer}\``
+                );
+            }
+        }
+    }
+
+    const bodyText = statusLines.length > 0
+        ? statusLines.join('\n')
+        : '> *目前尚未設定個人追蹤名單*';
+
+    const safeBodyText = bodyText.length > MAX_EMBED_DESC
+        ? `${bodyText.slice(0, MAX_EMBED_DESC - 30)}\n\n> *… 名單過長已自動截斷*`
+        : bodyText;
+
+    const personalPayload = {
+        username: '天堂M 個人監視器',
+        embeds: [
+            {
+                title: '🎯 個人監視器看板（本週移民）',
+                color: 10181046,
+                description: [
+                    `🕒 **最後更新**：<t:${nowUnix}:R>（<t:${nowUnix}:t>）`,
+                    `👥 **追蹤人數**：**${targets.length}** 人（名稱變動時發送單筆通知）`,
+                    '',
+                    safeBodyText
+                ].join('\n'),
+                footer: { text: 'Personal Transfer Watch • 訊息原地更新' },
+                timestamp: new Date().toISOString()
+            }
+        ]
+    };
+
+    const currentPersonalId = isValidMessageId(personalDashboardMessageId)
+        ? String(personalDashboardMessageId).trim()
+        : '';
+
+    const nextPersonalId = await sendOrPatchMessage(
+        currentPersonalId,
+        personalPayload,
+        '個人監視器看板',
+        PERSONAL_WEBHOOK_URL
+    );
+    if (nextPersonalId) {
+        personalDashboardMessageId = nextPersonalId;
+    }
+
+    for (const alert of nameChangeAlerts) {
+        const alertPayload = {
+            username: '天堂M 個人改名通知',
+            embeds: [
+                {
+                    author: {
+                        name: `🔔 名稱變動｜${alert.title}`
+                    },
+                    title: `👤 ${alert.beforeName} ➔ ${alert.afterName}  ｜  ${alert.job}`,
+                    color: 10181046,
+                    description: [
+                        `🏷️ **專屬稱號**：\`${alert.title}\``,
+                        `🗺️ **分區／伺服器**：\`${alert.zone}\` ／ \`${alert.server}\``,
+                        `🧭 **移民路線**：\`${alert.prevServer}\` ➔ \`${alert.targetServer}\`（群組：\`${alert.serverGroup || '無'}\`）`
+                    ].join('\n'),
+                    footer: { text: '天堂M 個人監視器 • 名稱變動單筆通知' },
+                    timestamp: new Date().toISOString()
+                }
+            ]
+        };
+
+        try {
+            await axios.post(`${PERSONAL_WEBHOOK_URL}?wait=true`, alertPayload);
+            console.log(`🔔 已發送個人名稱變動通知：${alert.beforeName} ➔ ${alert.afterName} [${alert.title}]`);
+            await new Promise(r => setTimeout(r, 1000));
+        } catch (err) {
+            console.error(`❌ 個人名稱變動通知發送失敗 (${alert.afterName}):`, err.response?.data || err.message);
+        }
+    }
+
+    if (notifiedChanges.length > 1000) {
+        notifiedChanges = notifiedChanges.slice(-1000);
+    }
+    savePersonalHistory(notifiedChanges);
 }
 
 async function run() {
@@ -690,6 +934,13 @@ async function run() {
         }
     } else {
         console.log('✅ 目前沒有符合條件的新移民或離開動態。');
+    }
+
+    // 執行【個人監視器】（僅觀察本週移民，原地更新看板 + 名稱變動單筆通知）
+    try {
+        await runPersonalMonitor(transfers, shouldReset, nowUnix);
+    } catch (err) {
+        console.error('❌ 個人監視器執行失敗:', err.message);
     }
 
     // 5. 將最新的已通知清單寫回檔案
