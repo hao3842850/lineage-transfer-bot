@@ -14,7 +14,7 @@ let enemyLocalMessageId = process.env.ENEMY_LOCAL_MESSAGE_ID || '157863599407524
 
 // 個人監視器獨立設定（直接寫死，亦可由環境變數覆蓋）
 const PERSONAL_WEBHOOK_URL = process.env.PERSONAL_WEBHOOK_URL || 'https://discord.com/api/webhooks/1582226396753694901/HhDZtnDcvJgye3KJI7RbjSWedjYlDaSBTVftbyz0_a2CUVIR6g6he4d47Th6qEug-WJM';
-let personalDashboardMessageId = process.env.PERSONAL_DASHBOARD_MESSAGE_ID || '你的個人監視器看板_MESSAGE_ID';
+let personalDashboardMessageId = process.env.PERSONAL_DASHBOARD_MESSAGE_ID || '1582229667342061731';
 
 const PERSONAL_TARGETS = [
     {
@@ -225,11 +225,7 @@ function savePersonalHistory(list) {
 }
 
 function isPersonalWebhookReady(url) {
-    return Boolean(
-        url &&
-        /^https?:\/\//i.test(String(url).trim()) &&
-        !String(url).includes('你的個人監視器_WEBHOOK_URL')
-    );
+    return Boolean(url && /^https?:\/\//i.test(String(url).trim()));
 }
 
 function isValidMessageId(msgId) {
@@ -474,7 +470,7 @@ async function scanEnemyInLocalTop100(page, enemiesConfig) {
     };
 }
 
-// 個人監視器（觀察本週移民）：原地更新看板 + 名稱變動單筆通知
+// 個人監視器（觀察本週移民）：原地更新看板 + 名稱變動單筆通知（僅比對目標本身名稱）
 async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
     if (!isPersonalWebhookReady(PERSONAL_WEBHOOK_URL)) {
         return;
@@ -495,30 +491,13 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
         const jobText = String(target.job || '').trim();
         const titleText = String(target.title || '無稱號').trim();
 
-        // 1. 直接以目前名字（或移民紀錄的 prevName）比對本週移民
-        let matchedRows = transfers.filter(row => {
+        // 只比對目標本身的名字（目前名字或移民紀錄的原名），不跨人猜測改名
+        const matchedRows = transfers.filter(row => {
             const matchName = row.player === currentName || (row.prevName && row.prevName === currentName);
             if (!matchName) return false;
             if (!serverText) return true;
             return row.targetServer === serverText || row.prevServer === serverText;
         });
-
-        let inferredOldName = '';
-
-        // 2. 若沒直接對到，嘗試從同伺服器 / 相同轉移路線 / 同職業中找出疑似改名紀錄
-        if (matchedRows.length === 0) {
-            const candidates = transfers.filter(row => {
-                if (!row.prevName || row.prevName === row.player) return false;
-                const serverOk = !serverText || row.targetServer === serverText || row.prevServer === serverText;
-                const jobOk = !jobText || row.job === jobText;
-                return serverOk && jobOk;
-            });
-
-            if (candidates.length > 0) {
-                matchedRows = candidates.slice(0, 1);
-                inferredOldName = currentName;
-            }
-        }
 
         if (matchedRows.length === 0) {
             statusLines.push(
@@ -528,9 +507,8 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
         }
 
         for (const row of matchedRows) {
-            const tableRenamed = Boolean(row.prevName && row.prevName !== row.player);
-            const nameChanged = tableRenamed || Boolean(inferredOldName);
-            const beforeName = inferredOldName || row.prevName || currentName;
+            const nameChanged = Boolean(row.prevName && row.prevName !== row.player);
+            const beforeName = row.prevName || currentName;
             const afterName = row.player;
 
             if (nameChanged) {
