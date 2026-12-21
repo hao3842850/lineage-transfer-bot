@@ -566,7 +566,7 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
     let notifiedChanges = shouldReset ? [] : loadPersonalHistory();
     const targets = Array.isArray(PERSONAL_TARGETS) ? PERSONAL_TARGETS : [];
 
-    const statusFields = [];
+    const statusLines = [];
     const nameChangeAlerts = [];
 
     for (const target of targets) {
@@ -587,11 +587,9 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
         });
 
         if (matchedRows.length === 0) {
-            statusFields.push({
-                name: `🟢 ${titleText}｜${currentName}`,
-                value: `本週無移民紀錄\n${zoneText}・${serverText || '不限服'}・${jobText || '未知職業'}`,
-                inline: false
-            });
+            statusLines.push(
+                `🟢 **${titleText}｜${currentName}**\n本週無移民紀錄\n${zoneText}・${serverText || '不限服'}・${jobText || '未知職業'}`
+            );
             continue;
         }
 
@@ -624,12 +622,17 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
             }
         }
 
-        statusFields.push({
-            name: `🔔 ${titleText}｜${matchedRows.at(-1).player}`,
-            value: `${targetLines.join('\n')}\n${zoneText}・${serverText || '不限服'}・${matchedRows.at(-1).job || jobText || '未知職業'}`,
-            inline: false
-        });
+        statusLines.push(
+            `🔔 **${titleText}｜${matchedRows.at(-1).player}**\n${targetLines.join('\n')}\n${zoneText}・${serverText || '不限服'}・${matchedRows.at(-1).job || jobText || '未知職業'}`
+        );
     }
+
+    const statusText = statusLines.length > 0
+        ? statusLines.join('\n\n')
+        : '目前尚未設定個人追蹤名單。';
+    const safeStatusText = statusText.length > MAX_EMBED_DESC
+        ? `${statusText.slice(0, MAX_EMBED_DESC - 24)}\n… 名單過長，部分省略`
+        : statusText;
 
     const personalPayload = {
         username: '天堂M 個人監視器',
@@ -637,8 +640,11 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
             {
                 title: '🎯 個人追蹤｜本週移民',
                 color: 10181046,
-                description: `更新 <t:${nowUnix}:R>　·　追蹤 **${targets.length}** 位角色`,
-                fields: statusFields.length > 0 ? statusFields : [{ name: '追蹤名單', value: '目前尚未設定個人追蹤名單', inline: false }],
+                description: [
+                    `更新 <t:${nowUnix}:R>　·　追蹤 **${targets.length}** 位角色`,
+                    '',
+                    safeStatusText
+                ].join('\n'),
                 footer: { text: '名稱變動另發通知 · 週三重置' },
                 timestamp: new Date().toISOString()
             }

@@ -5,24 +5,24 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>天堂M Discord 輸出格式預覽</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#111214;color:#dbdee1;font:16px/1.55 "Microsoft JhengHei",sans-serif;padding:42px 0 70px}.page{width:1040px;margin:auto}.heading{margin:0 0 28px 92px}.heading h1{font-size:30px;color:#f2f3f5;margin:0 0 6px}.heading p{color:#949ba4;margin:0}.notice{margin:0 0 34px 92px;padding:14px 18px;background:#1e1f22;border:1px solid #3b3d44;border-radius:8px;color:#b5bac1}.message{display:grid;grid-template-columns:54px 1fr;gap:16px;margin:0 0 26px}.avatar{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:#5865f2;font-size:23px;font-weight:bold;color:white}.avatar.red{background:#a93b43}.avatar.gold{background:#9a7428}.avatar.purple{background:#7654a8}.author{font-weight:700;color:#f2f3f5;margin:2px 0 8px}.bot{font-size:11px;background:#5865f2;border-radius:3px;color:#fff;padding:2px 5px;margin-left:5px}.embed{border-left:4px solid #5865f2;border-radius:4px;background:#1e1f22;padding:16px 18px 13px;max-width:850px}.embed.red{border-color:#ed4245}.embed.gold{border-color:#f0b232}.embed.purple{border-color:#9b77d3}.title{font-weight:700;font-size:19px;color:#f2f3f5;margin:0 0 7px}.desc{white-space:pre-line;margin:0 0 13px;color:#dbdee1}.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.stat,.field{background:#25262a;border-radius:5px;padding:9px 11px}.label{font-size:12px;text-transform:uppercase;color:#b5bac1;font-weight:700;margin-bottom:3px}.value{font-weight:600;color:#f2f3f5}.server{margin-top:10px;padding:10px;background:#25262a;border-radius:5px}.section{font-size:16px;font-weight:700;color:#f2f3f5;margin:2px 0 8px}.row{padding:7px 0;border-top:1px solid #34363c}.row:first-of-type{border-top:0}.row strong{color:#fff}.muted{color:#9da3ad;font-size:14px}.route{font-family:Consolas,monospace;color:#c9cdd4;margin-top:2px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}.field.full{grid-column:1/-1}.footer{border-top:1px solid #33353a;margin-top:13px;padding-top:9px;color:#949ba4;font-size:12px}.timestamp{color:#80858d;font-size:12px;margin-left:4px}.code{background:#111214;border-radius:4px;padding:9px 11px;font:13px/1.5 Consolas,monospace;color:#b9c0ca;margin-bottom:12px}.legend{color:#b9c0ca;font-size:13px;margin:0 0 9px}.pill{display:inline-block;background:#2b2d31;padding:3px 8px;border-radius:4px;margin:3px 5px 3px 0;color:#dedfe2;font-size:13px}.cardlabel{margin:28px 0 8px 70px;color:#7f8791;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}.empty{padding:14px;background:#25262a;border-radius:5px;color:#d4d7dc}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}.small{font-size:13px}.</style>
+*{box-sizing:border-box}body{margin:0;background:#111214;color:#dbdee1;font:15px/1.5 "Microsoft JhengHei",sans-serif;padding:32px 0 50px}.page{width:760px;margin:auto}.heading{margin:0 0 18px 70px}.heading h1{font-size:26px;color:#f2f3f5;margin:0 0 4px}.heading p{color:#949ba4;margin:0}.notice{margin:0 0 24px 70px;padding:9px 12px;background:#1e1f22;border:1px solid #3b3d44;border-radius:8px;color:#b5bac1;font-size:13px}.message{display:grid;grid-template-columns:46px 1fr;gap:14px;margin:0 0 21px}.avatar{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#5865f2;font-size:20px;font-weight:bold;color:white}.avatar.red{background:#a93b43}.avatar.gold{background:#9a7428}.avatar.purple{background:#7654a8}.author{font-weight:700;color:#f2f3f5;margin:2px 0 7px}.bot{font-size:10px;background:#5865f2;border-radius:3px;color:#fff;padding:2px 5px;margin-left:5px}.embed{border-left:4px solid #5865f2;border-radius:4px;background:#1e1f22;padding:12px 14px 10px;max-width:500px}.embed.red{border-color:#ed4245}.embed.gold{border-color:#f0b232}.embed.purple{border-color:#9b77d3}.title{font-weight:700;font-size:17px;color:#f2f3f5;margin:0 0 6px}.desc{white-space:pre-line;margin:0 0 10px;color:#dbdee1}.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.stat,.field{background:#25262a;border-radius:4px;padding:7px 9px}.label{font-size:11px;text-transform:uppercase;color:#b5bac1;font-weight:700;margin-bottom:2px}.value{font-weight:600;color:#f2f3f5}.server{margin-top:8px;padding:8px;background:#25262a;border-radius:4px}.section{font-size:15px;font-weight:700;color:#f2f3f5;margin:2px 0 7px}.row{padding:6px 0;border-top:1px solid #34363c}.row:first-of-type{border-top:0}.row strong{color:#fff}.muted{color:#9da3ad;font-size:13px}.route{font-family:Consolas,monospace;color:#c9cdd4;margin-top:2px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:10px}.field.full{grid-column:1/-1}.footer{border-top:1px solid #33353a;margin-top:10px;padding-top:7px;color:#949ba4;font-size:11px}.timestamp{color:#80858d;font-size:12px;margin-left:4px}.code{background:#111214;border-radius:4px;padding:8px 10px;font:12px/1.5 Consolas,monospace;color:#b9c0ca;margin-bottom:10px}.legend{color:#b9c0ca;font-size:12px;margin:0 0 8px}.pill{display:inline-block;background:#2b2d31;padding:3px 7px;border-radius:4px;margin:2px 4px 2px 0;color:#dedfe2;font-size:12px}.cardlabel{margin:22px 0 7px 60px;color:#7f8791;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}.empty{padding:10px;background:#25262a;border-radius:4px;color:#d4d7dc;font-size:13px}.grid3{display:grid;grid-template-columns:repeat(2,1fr);gap:7px;margin-top:9px}.small{font-size:12px}</style>
 </head>
 <body><main class="page">
-<header class="heading"><h1>天堂M｜Discord 訊息格式預覽</h1><p>使用 repo 現有資料 · 送出前版面審閱</p></header>
-<aside class="notice">使用保存紀錄（非即時）；百大名單未保存，以設定和空狀態示意。</aside>
+<header class="heading"><h1>天堂M｜Discord 訊息格式預覽</h1><p>依你提供的 Discord 截圖排版</p></header>
+<aside class="notice">移民數據取自截圖；百大名單未保存在 repo，以空狀態呈現。</aside>
 
 <div class="cardlabel">看板 01 · 移民總覽</div>
 <article class="message"><div class="avatar">📡</div><div><div class="author">天堂M 移民雷達 <span class="bot">BOT</span></div>
-<section class="embed"><h2 class="title">📡 本週移民雷達</h2><p class="desc">歷史通知紀錄：90 筆</p>
-<div class="stats"><div class="stat"><div class="label">🔴 歷史移入</div><div class="value">45 位角色</div></div><div class="stat"><div class="label">🟡 歷史移出</div><div class="value">45 位角色</div></div></div>
+<section class="embed"><h2 class="title">📡 本週移民雷達</h2><p class="desc">更新 1 分鐘前　·　全服 <strong>295</strong> 筆資料</p>
+<div class="stats"><div class="stat"><div class="label">🔴 移入</div><div class="value">4 位角色</div></div><div class="stat"><div class="label">🟡 移出</div><div class="value">3 位角色</div></div></div>
 <div class="muted">監控伺服器　伊娃　·　殷海薩　·　戰爭之神</div><div class="footer">每週三 18:00 重置 · 清除單筆通知</div></section>
 <section class="embed red" style="margin-top:9px"><h3 class="section">🔴 移入監控｜45 位</h3>
-<div class="row"><strong>01 · ⺖酸白菜</strong>　<span class="muted">歷史資料未記職業</span><div class="route">死亡之神 ➜ 伊娃</div></div>
-<div class="row"><strong>02 · 阿柚柚乄</strong>　<span class="muted">歷史資料未記職業</span><div class="route">安塔瑞斯 ➜ 殷海薩</div></div>
-<div class="row"><strong>03 · 忠福精神</strong>　<span class="muted">歷史資料未記職業</span><div class="route">安塔瑞斯 ➜ 殷海薩</div></div>
-<div class="muted">其餘 42 筆沿用相同格式展開</div></section>
-<section class="embed gold" style="margin-top:9px"><h3 class="section">🟡 移出監控｜45 位</h3>
-<div class="row"><strong>01 · 我就是個輔助</strong><div class="route">戰爭之神 ➜ 巨龍</div></div><div class="row"><strong>02 · 默問</strong><div class="route">伊娃 ➜ 黑騎士</div></div><div class="row"><strong>03 · LE〥</strong><div class="route">戰爭之神 ➜ 火神</div></div><div class="muted">其餘 42 筆沿用相同格式展開</div></section>
+<div class="row"><strong>01 · 阿柚柚乄</strong>　<span class="muted">未知職業</span><div class="route">安塔瑞斯 ➜ 殷海薩</div></div>
+<div class="row"><strong>02 · 忠福精神</strong>　<span class="muted">未知職業</span><div class="route">安塔瑞斯 ➜ 殷海薩</div></div>
+<div class="row"><strong>03 · ⺖酸白菜</strong>　<span class="muted">妖精</span><div class="route">死亡之神 ➜ 伊娃</div></div>
+<div class="row"><strong>04 · 魔化〻戰士</strong>　<span class="muted">騎士</span><div class="route">水蛇 ➜ 殷海薩</div></div></section>
+<section class="embed gold" style="margin-top:8px"><h3 class="section">🟡 移出監控｜3 位</h3>
+<div class="row"><strong>01 · 我就是個輔助</strong>　<span class="muted">主教</span><div class="route">戰爭之神 ➜ 巨龍</div></div><div class="row"><strong>02 · 默問</strong>　<span class="muted">妖精</span><div class="route">伊娃 ➜ 黑騎士</div></div><div class="row"><strong>03 · LE〥</strong><div class="route">戰爭之神 ➜ 火神</div></div></section>
 </div></article>
 
 <div class="cardlabel">看板 02 · 百大敵盟巡檢</div>
@@ -35,12 +35,12 @@
 
 <div class="cardlabel">看板 03 · 個人追蹤</div>
 <article class="message"><div class="avatar purple">🎯</div><div><div class="author">天堂M 個人監視器 <span class="bot">BOT</span></div>
-<section class="embed purple"><h2 class="title">🎯 個人追蹤｜本週移民</h2><p class="desc">本機改名紀錄 2 筆　·　追蹤 5 位角色</p>
-<div class="field full"><div class="value">🔔 G8｜鼎富家</div><div class="route">🔄 她很壞嘟嘟嘟 ➜ 鼎富家</div><div class="muted">三區・水蛇・騎士</div></div>
-<div class="field full"><div class="value">🔔 逐浪｜伴讀書僮</div><div class="route">🔄 逐浪如騁 ➜ 伴讀書僮</div><div class="muted">七區・伊娃・法師</div></div>
-<div class="field full"><div class="value">🟢 刀劍｜月光下漫步</div><div class="muted">本地無改名紀錄</div></div>
-<div class="field full"><div class="value">🟢 嚇死你｜⿁嚇死你</div><div class="muted">本地無改名紀錄</div></div>
-<div class="field full"><div class="value">🟢 老福｜終止蕉易</div><div class="muted">本地無改名紀錄</div></div>
+<section class="embed purple"><h2 class="title">🎯 個人追蹤｜本週移民</h2><p class="desc">更新 1 分鐘前　·　追蹤 5 位角色</p>
+<div class="row"><strong>🟢 刀劍｜月光下漫步</strong><br>本週無移民紀錄<br><span class="muted">一區・月亮女神・法師</span></div>
+<div class="row"><strong>🟢 G8｜鼎富家</strong><br>本週無移民紀錄<br><span class="muted">三區・水蛇・騎士</span></div>
+<div class="row"><strong>🟢 嚇死你｜⿁嚇死你</strong><br>本週無移民紀錄<br><span class="muted">十區・海陸拜・雷神</span></div>
+<div class="row"><strong>🟢 老福｜終止蕉易</strong><br>本週無移民紀錄<br><span class="muted">十區・海陸拜・雷神</span></div>
+<div class="row"><strong>🟢 逐浪｜逐浪如騁</strong><br>本週無移民紀錄<br><span class="muted">七區・伊娃・法師</span></div>
 <div class="footer">名稱變動另發通知 · 週三重置</div></section></div></article>
 
 <div class="cardlabel">單筆通知 01 · 移入</div>
