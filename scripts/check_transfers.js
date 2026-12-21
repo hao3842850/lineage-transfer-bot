@@ -12,8 +12,8 @@ const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
 let transferMessageId = process.env.DISCORD_MESSAGE_ID || '1572627216464871475';
 let enemyLocalMessageId = process.env.ENEMY_LOCAL_MESSAGE_ID || '1578635994075242513';
 
-// 個人監視器獨立設定（直接寫死，亦可由環境變數覆蓋）
-const PERSONAL_WEBHOOK_URL = process.env.PERSONAL_WEBHOOK_URL || 'https://discord.com/api/webhooks/1582226396753694901/HhDZtnDcvJgye3KJI7RbjSWedjYlDaSBTVftbyz0_a2CUVIR6g6he4d47Th6qEug-WJM';
+// 個人監視器 webhook 從 GitHub Actions Secret 讀取
+const PERSONAL_WEBHOOK_URL = process.env.PERSONAL_WEBHOOK_URL;
 let personalDashboardMessageId = process.env.PERSONAL_DASHBOARD_MESSAGE_ID || '1582229667342061731';
 
 const PERSONAL_TARGETS = [
@@ -55,6 +55,8 @@ const PERSONAL_TARGETS = [
 ];
 
 const HISTORY_FILE = path.join(__dirname, '../data/notified_history.json');
+const RESET_STATE_FILE = path.join(__dirname, '../data/reset_state.json');
+const DASHBOARD_MESSAGE_IDS_FILE = path.join(__dirname, '../data/dashboard_message_ids.json');
 const ALERT_MESSAGES_FILE = path.join(__dirname, '../data/alert_messages.json');
 const ENEMIES_FILE = path.join(__dirname, '../data/enemies.json');
 const EXPORT_FILE = path.join(__dirname, '../data/enemy_export.txt');
@@ -64,6 +66,28 @@ const MAX_DASHBOARD_ROWS = 20;
 const MAX_EMBED_DESC = 3900;
 const MAX_COPY_INNER_LENGTH = 1980;
 // ==========================================
+
+function loadDashboardMessageIds() {
+    if (!fs.existsSync(DASHBOARD_MESSAGE_IDS_FILE)) return;
+    try {
+        const ids = JSON.parse(fs.readFileSync(DASHBOARD_MESSAGE_IDS_FILE, 'utf8'));
+        if (isValidMessageId(ids?.transfer)) transferMessageId = String(ids.transfer);
+        if (isValidMessageId(ids?.enemyLocal)) enemyLocalMessageId = String(ids.enemyLocal);
+        if (isValidMessageId(ids?.personal)) personalDashboardMessageId = String(ids.personal);
+    } catch (err) {
+        console.warn('⚠️ 固定看板訊息 ID 無法讀取，使用目前設定的 ID:', err.message);
+    }
+}
+
+function saveDashboardMessageIds() {
+    fs.writeFileSync(DASHBOARD_MESSAGE_IDS_FILE, JSON.stringify({
+        transfer: transferMessageId,
+        enemyLocal: enemyLocalMessageId,
+        personal: personalDashboardMessageId
+    }, null, 2), 'utf8');
+}
+
+loadDashboardMessageIds();
 
 function formatTwTimestamp(date = new Date()) {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -236,7 +260,7 @@ async function deleteStoredSingleAlerts() {
     const storedAlerts = loadAlertMessages();
     if (storedAlerts.length === 0) {
         console.log('🧹 沒有需要清理的歷史單筆通知。');
-        return;
+        return true;
     }
 
     console.log(`🧹 重置時間到，準備刪除 ${storedAlerts.length} 則歷史單筆通知...`);
@@ -263,6 +287,56 @@ async function deleteStoredSingleAlerts() {
     }
 
     saveAlertMessages(remaining);
+    return remaining.length === 0;
+}
+
+function getTaipeiResetKey(date = new Date()) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Taipei',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        weekday: 'short',
+        hour: '2-digit',
+        hour12: false
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const weekdayIndex = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[values.weekday];
+    let daysSinceWednesday = (weekdayIndex - 3 + 7) % 7;
+    if (daysSinceWednesday === 0 && Number(values.hour) < 18) {
+        daysSinceWednesday = 7;
+    }
+
+    const resetDate = new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day)));
+    resetDate.setUTCDate(resetDate.getUTCDate() - daysSinceWednesday);
+    return resetDate.toISOString().slice(0, 10);
+}
+
+function hasTaipeiResetTimePassed(date = new Date()) {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Taipei',
+        weekday: 'short',
+        hour: '2-digit',
+        hour12: false
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const weekdayIndex = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[values.weekday];
+    return weekdayIndex > 3 || (weekdayIndex === 3 && Number(values.hour) >= 18);
+}
+
+function loadLastResetKey() {
+    if (!fs.existsSync(RESET_STATE_FILE)) return '';
+    try {
+        const state = JSON.parse(fs.readFileSync(RESET_STATE_FILE, 'utf8'));
+        return typeof state?.lastResetKey === 'string' ? state.lastResetKey : '';
+    } catch (err) {
+        console.warn('⚠️ 每週重置紀錄無法讀取，將重新檢查重置:', err.message);
+        return '';
+    }
+}
+
+function saveLastResetKey(lastResetKey) {
+    fs.writeFileSync(RESET_STATE_FILE, JSON.stringify({ lastResetKey }, null, 2), 'utf8');
 }
 
 async function sendOrPatchMessage(currentId, payload, label, webhookUrl = DISCORD_WEBHOOK_URL) {
@@ -285,6 +359,19 @@ async function sendOrPatchMessage(currentId, payload, label, webhookUrl = DISCOR
         console.log(`✅ ${label} 已原地更新（ID: ${currentId}）`);
         return currentId;
     } catch (err) {
+        if (err.response?.status === 404) {
+            try {
+                const res = await axios.post(`${webhookUrl}?wait=true`, payload);
+                const newId = res.data?.id || '';
+                if (newId) {
+                    console.log(`♻️ ${label} 原訊息已不存在，已重新建立（ID: ${newId}）`);
+                    return newId;
+                }
+            } catch (postErr) {
+                console.error(`❌ ${label} 原訊息已不存在，重新建立失敗:`, postErr.response?.data || postErr.message);
+                return currentId;
+            }
+        }
         console.error(`❌ ${label} 原地更新失敗（ID: ${currentId}）:`, err.response?.data || err.message);
         return currentId;
     }
@@ -577,6 +664,7 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
     );
     if (nextPersonalId) {
         personalDashboardMessageId = nextPersonalId;
+        saveDashboardMessageIds();
     }
 
     for (const alert of nameChangeAlerts) {
@@ -626,28 +714,17 @@ async function run() {
     // 1. 讀取已通知過的歷史紀錄，並處理「每週三 18:00 重置」邏輯
     let notifiedHistory = [];
     const now = new Date();
-    const twTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
-    const dayOfWeek = twTime.getDay();
-    const hour = twTime.getHours();
-
-    let shouldReset = false;
-    if (fs.existsSync(HISTORY_FILE)) {
-        const stats = fs.statSync(HISTORY_FILE);
-        const fileMtime = new Date(stats.mtime.toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
-
-        if (dayOfWeek === 3 && hour >= 18) {
-            const wednesday18 = new Date(twTime);
-            wednesday18.setHours(18, 0, 0, 0);
-            if (fileMtime < wednesday18) {
-                shouldReset = true;
-                console.log('🔄 偵測到每週三 18:00 過後，自動清空上週的移民歷史紀錄以配合官方重置！');
-            }
-        }
-    }
+    const resetKey = getTaipeiResetKey(now);
+    const shouldReset = hasTaipeiResetTimePassed(now) && loadLastResetKey() !== resetKey;
 
     if (shouldReset) {
-        await deleteStoredSingleAlerts();
+        console.log(`🔄 開始本週重置（台灣時間週三 18:00，週期 ${resetKey}）：先刪除已發送的單筆通知。`);
+        const alertsDeleted = await deleteStoredSingleAlerts();
+        if (!alertsDeleted) {
+            throw new Error('有單筆通知尚未刪除成功；本次先停止，下一輪會重試刪除。');
+        }
         notifiedHistory = [];
+        saveLastResetKey(resetKey);
     } else if (fs.existsSync(HISTORY_FILE)) {
         try {
             const parsedHistory = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
@@ -798,6 +875,7 @@ async function run() {
     };
 
     transferMessageId = await sendOrPatchMessage(transferMessageId, dashboardPayload, '戰情狀態看板');
+    saveDashboardMessageIds();
 
     // 新功能 動作：原地更新【本服百大敵盟看板】（上方可複製文字框 + 完整敵盟上榜名單含圖案標記與說明）
     const groupedEnemies = localEnemyScan.allMatchedEnemies.reduce((acc, person) => {
@@ -858,6 +936,7 @@ async function run() {
     };
 
     enemyLocalMessageId = await sendOrPatchMessage(enemyLocalMessageId, enemyLocalPayload, '本服百大敵盟看板');
+    saveDashboardMessageIds();
 
     // 原功能 動作 B：發送【單筆新移民警報】並記錄訊息 ID 供重置時自動刪除
     if (newAlerts.length > 0) {

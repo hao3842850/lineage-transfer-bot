@@ -28,13 +28,12 @@ jobs:
       - name: 4. 更新移民看板、七區百大敵盟看板並發送單筆警報
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          DISCORD_MESSAGE_ID: ${{ secrets.DISCORD_MESSAGE_ID }}
-          ENEMY_LOCAL_MESSAGE_ID: ${{ secrets.ENEMY_LOCAL_MESSAGE_ID }}
+          PERSONAL_WEBHOOK_URL: ${{ secrets.PERSONAL_WEBHOOK_URL }}
         run: node scripts/check_transfers.js
 
       - name: 5. 儲存已通知紀錄與單筆訊息 ID 回 GitHub
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add data/notified_history.json data/alert_messages.json data/personal_name_changes.json
+          git add data/notified_history.json data/alert_messages.json data/personal_name_changes.json data/reset_state.json data/dashboard_message_ids.json
           git diff --quiet && git diff --staged --quiet || (git commit -m "chore: update notified transfer history and alert messages" && git push)
