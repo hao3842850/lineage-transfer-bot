@@ -566,7 +566,7 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
     let notifiedChanges = shouldReset ? [] : loadPersonalHistory();
     const targets = Array.isArray(PERSONAL_TARGETS) ? PERSONAL_TARGETS : [];
 
-    const statusLines = [];
+    const statusFields = [];
     const nameChangeAlerts = [];
 
     for (const target of targets) {
@@ -587,21 +587,22 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
         });
 
         if (matchedRows.length === 0) {
-            statusLines.push(
-                `▫️ **${currentName}** \`[${titleText}]\`（${zoneText}・${serverText || '不限服'}・${jobText || '未知職業'}）— 本週移民無紀錄`
-            );
+            statusFields.push({
+                name: `🟢 ${titleText}｜${currentName}`,
+                value: `本週無移民紀錄\n${zoneText}・${serverText || '不限服'}・${jobText || '未知職業'}`,
+                inline: false
+            });
             continue;
         }
 
+        const targetLines = [];
         for (const row of matchedRows) {
             const nameChanged = Boolean(row.prevName && row.prevName !== row.player);
             const beforeName = row.prevName || currentName;
             const afterName = row.player;
 
             if (nameChanged) {
-                statusLines.push(
-                    `🔔 **${afterName}** \`[${titleText}]\`（${zoneText}・${serverText || row.targetServer}・${row.job || jobText || '未知職業'}）— 🔄 名稱變動 \`${beforeName}\` ➔ **${afterName}**`
-                );
+                targetLines.push(`🔄 \`${beforeName}\` ➜ **${afterName}**`);
 
                 const changeKey = `${titleText}_${beforeName}_${afterName}_${row.prevServer}_${row.targetServer}`;
                 if (!notifiedChanges.includes(changeKey)) {
@@ -619,34 +620,26 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
                     });
                 }
             } else {
-                statusLines.push(
-                    `🔹 **${afterName}** \`[${titleText}]\`（${zoneText}・${serverText || row.targetServer}・${row.job || jobText || '未知職業'}）— 本週移民 \`${row.prevServer}\` ➔ \`${row.targetServer}\``
-                );
+                targetLines.push(`🚚 \`${row.prevServer}\` ➜ **${row.targetServer}**`);
             }
         }
+
+        statusFields.push({
+            name: `🔔 ${titleText}｜${matchedRows.at(-1).player}`,
+            value: `${targetLines.join('\n')}\n${zoneText}・${serverText || '不限服'}・${matchedRows.at(-1).job || jobText || '未知職業'}`,
+            inline: false
+        });
     }
-
-    const bodyText = statusLines.length > 0
-        ? statusLines.join('\n')
-        : '> *目前尚未設定個人追蹤名單*';
-
-    const safeBodyText = bodyText.length > MAX_EMBED_DESC
-        ? `${bodyText.slice(0, MAX_EMBED_DESC - 30)}\n\n> *… 名單過長已自動截斷*`
-        : bodyText;
 
     const personalPayload = {
         username: '天堂M 個人監視器',
         embeds: [
             {
-                title: '🎯 個人監視器看板（本週移民）',
+                title: '🎯 個人追蹤｜本週移民',
                 color: 10181046,
-                description: [
-                    `🕒 **最後更新**：<t:${nowUnix}:R>（<t:${nowUnix}:t>）`,
-                    `👥 **追蹤人數**：**${targets.length}** 人（名稱變動時發送單筆通知）`,
-                    '',
-                    safeBodyText
-                ].join('\n'),
-                footer: { text: 'Personal Transfer Watch • 訊息原地更新' },
+                description: `更新 <t:${nowUnix}:R>　·　追蹤 **${targets.length}** 位角色`,
+                fields: statusFields.length > 0 ? statusFields : [{ name: '追蹤名單', value: '目前尚未設定個人追蹤名單', inline: false }],
+                footer: { text: '名稱變動另發通知 · 週三重置' },
                 timestamp: new Date().toISOString()
             }
         ]
@@ -675,14 +668,17 @@ async function runPersonalMonitor(transfers, shouldReset, nowUnix) {
                     author: {
                         name: `🔔 名稱變動｜${alert.title}`
                     },
-                    title: `👤 ${alert.beforeName} ➔ ${alert.afterName}  ｜  ${alert.job}`,
+                    title: `${alert.beforeName} ➜ ${alert.afterName}`,
                     color: 10181046,
-                    description: [
-                        `🏷️ **專屬稱號**：\`${alert.title}\``,
-                        `🗺️ **分區／伺服器**：\`${alert.zone}\` ／ \`${alert.server}\``,
-                        `🧭 **移民路線**：\`${alert.prevServer}\` ➔ \`${alert.targetServer}\`（群組：\`${alert.serverGroup || '無'}\`）`
-                    ].join('\n'),
-                    footer: { text: '天堂M 個人監視器 • 名稱變動單筆通知' },
+                    description: '追蹤角色名稱已變更',
+                    fields: [
+                        { name: '專屬稱號', value: alert.title, inline: true },
+                        { name: '職業', value: alert.job, inline: true },
+                        { name: '伺服器', value: `${alert.zone}・${alert.server}`, inline: false },
+                        { name: '移民路線', value: `**${alert.prevServer}** ➜ **${alert.targetServer}**`, inline: false },
+                        { name: '所屬群組', value: alert.serverGroup || '未提供', inline: true }
+                    ],
+                    footer: { text: '天堂M 個人監視器 · 名稱變動單筆通知' },
                     timestamp: new Date().toISOString()
                 }
             ]
@@ -827,49 +823,50 @@ async function run() {
 
     const incomingText = incomingList.length > 0
         ? [
-            ...incomingList.slice(0, MAX_DASHBOARD_ROWS).map(item =>
-                `🔴 **${item.player}** \`${item.job || '未知職業'}\`｜\`${item.prevServer}\` ➔ **【${item.targetServer}】**`
+            ...incomingList.slice(0, MAX_DASHBOARD_ROWS).map((item, index) =>
+                `**${String(index + 1).padStart(2, '0')} · ${item.player}**　\`${item.job || '未知職業'}\`\n\`${item.prevServer}\` ➜ **${item.targetServer}**`
             ),
             ...(incomingList.length > MAX_DASHBOARD_ROWS
                 ? [`> *… 還有 **${incomingList.length - MAX_DASHBOARD_ROWS}** 筆移入紀錄未展開*`]
                 : [])
         ].join('\n')
-        : '> *目前監控伺服器無新增移入紀錄*';
+        : '目前沒有角色移入監控伺服器。';
 
     const outgoingText = outgoingList.length > 0
         ? [
-            ...outgoingList.slice(0, MAX_DASHBOARD_ROWS).map(item =>
-                `🟡 **${item.player}** \`${item.job || '未知職業'}\`｜**【${item.prevServer}】** ➔ \`${item.targetServer}\``
+            ...outgoingList.slice(0, MAX_DASHBOARD_ROWS).map((item, index) =>
+                `**${String(index + 1).padStart(2, '0')} · ${item.player}**　\`${item.job || '未知職業'}\`\n**${item.prevServer}** ➜ \`${item.targetServer}\``
             ),
             ...(outgoingList.length > MAX_DASHBOARD_ROWS
                 ? [`> *… 還有 **${outgoingList.length - MAX_DASHBOARD_ROWS}** 筆移出紀錄未展開*`]
                 : [])
         ].join('\n')
-        : '> *目前監控伺服器無人員移出紀錄*';
+        : '目前沒有角色移出監控伺服器。';
 
     const dashboardPayload = {
         username: '天堂M 移民雷達',
         embeds: [
             {
-                title: '📡 本週移民監控狀態看板',
+                title: '📡 本週移民雷達',
                 color: 3447003,
-                description: [
-                    `🕒 **最後更新**：<t:${nowUnix}:R>（<t:${nowUnix}:t>）`,
-                    `📊 **統計總覽**：全服 **${transfers.length}** 筆 ｜ 監控相關 **${incomingList.length + outgoingList.length}** 筆（🔴 移入 **${incomingList.length}** ／ 🟡 移出 **${outgoingList.length}**）`,
-                    `🎯 **監控伺服器**：\`${WATCH_SERVERS.join(' · ')}\``
-                ].join('\n')
+                description: `更新 <t:${nowUnix}:R>　·　全服 **${transfers.length}** 筆資料`,
+                fields: [
+                    { name: '🔴 移入', value: `**${incomingList.length}** 位角色`, inline: true },
+                    { name: '🟡 移出', value: `**${outgoingList.length}** 位角色`, inline: true },
+                    { name: '🎯 監控伺服器', value: WATCH_SERVERS.join('　·　'), inline: false }
+                ],
+                footer: { text: '週三 18:00 重置 · 清除單筆通知' },
+                timestamp: new Date().toISOString()
             },
             {
-                title: `🔴 移入監控總覽（共 ${incomingList.length} 筆）`,
+                title: `🔴 移入監控｜${incomingList.length} 位`,
                 color: 15158332,
                 description: incomingText
             },
             {
-                title: `🟡 移出監控總覽（共 ${outgoingList.length} 筆）`,
+                title: `🟡 移出監控｜${outgoingList.length} 位`,
                 color: 16763904,
-                description: outgoingText,
-                footer: { text: 'LineageM Transfer Radar • 每週三 18:00 自動重置' },
-                timestamp: new Date().toISOString()
+                description: outgoingText
             }
         ]
     };
@@ -885,9 +882,9 @@ async function run() {
         return acc;
     }, {});
 
-    const legendLine = '> **圖案說明**：🔥 前 10 名主力 ｜ ⚔️ 第 11–50 名中堅 ｜ 🔹 第 51–100 名一般 ｜ 💤 低威脅名單';
+    const legendLine = '🔥 前 10　·　⚔️ 11–50　·　🔹 51–100　·　💤 低威脅';
 
-    let rawEnemyListText = `${legendLine}\n\n目前巡檢伺服器百大中未發現敵盟人員`;
+    let rawEnemyListText = `${legendLine}\n\n✅ 本次巡檢未發現符合條件的敵盟角色。`;
     if (Object.keys(groupedEnemies).length > 0) {
         const blocks = Object.entries(groupedEnemies).map(([serverTitle, members]) => {
             const lines = members.map(m => {
@@ -896,7 +893,7 @@ async function run() {
                 const lowThreatTag = m.isLowThreat ? ' *(低威脅)*' : '';
                 return `${icon} ${rankBadge}**${m.player}** *(${m.job || '未知'})* — 血盟 \`${m.clan}\`${lowThreatTag}`;
             }).join('\n');
-            return `▸ **${serverTitle}**（${members.length} 人）\n${lines}`;
+            return `**${serverTitle}**　·　${members.length} 人\n${lines}`;
         });
         rawEnemyListText = `${legendLine}\n\n${blocks.join('\n\n')}`;
     }
@@ -916,20 +913,20 @@ async function run() {
         content: copyCodeBlock,
         embeds: [
             {
-                title: '⚔️ 本週百大敵盟監控看板',
+                title: '🛡️ 本服百大｜敵盟巡檢',
                 color: 15105570,
                 description: [
-                    `🕒 **最後更新**：<t:${nowUnix}:R>（<t:${nowUnix}:t>）`,
-                    `🗺️ **巡檢範圍**：**${localEnemyScan.scannedZonesCount}** 區 ／ **${localEnemyScan.scannedServersCount}** 個伺服器`,
-                    `🚨 **上榜總數**：**${localEnemyScan.allMatchedEnemies.length}** 人（💤 低威脅標記：**${localEnemyScan.lowThreatCount}** 人）`,
-                    `🛡️ **敵盟條件**：${enemyClanDisplay}`
-                ].join('\n')
+                    `更新 <t:${nowUnix}:R>`,
+                    `掃描 **${localEnemyScan.scannedZonesCount}** 區　·　**${localEnemyScan.scannedServersCount}** 服`,
+                    `符合 **${localEnemyScan.allMatchedEnemies.length}** 人　·　低威脅 **${localEnemyScan.lowThreatCount}** 人`,
+                    `比對：${enemyClanDisplay}`
+                ].join('\n'),
+                footer: { text: '本服百大即時掃描 · 💤 低威脅仍顯示' }
             },
             {
-                title: `📋 敵盟上榜名單（共 ${localEnemyScan.allMatchedEnemies.length} 人）`,
+                title: `📋 巡檢名單｜${localEnemyScan.allMatchedEnemies.length} 人`,
                 color: 15158332,
                 description: enemyListText,
-                footer: { text: 'Local Top100 Enemy Radar • 完整顯示含低威脅標記' },
                 timestamp: new Date().toISOString()
             }
         ]
@@ -959,14 +956,17 @@ async function run() {
                                 ? `🔴 移入監控伺服器【${alert.targetServer}】`
                                 : `🟡 移出監控伺服器【${alert.prevServer}】`
                         },
-                        title: `👤 ${alert.player}  ｜  ${alert.job || '未知職業'}`,
+                        title: alert.player,
                         color: isIncoming ? 15158332 : 16763904,
                         description: [
-                            `🧭 **移轉路線**：\`${alert.prevServer}\` ➔ \`${alert.targetServer}\``,
-                            `🏷️ **所屬群組**：\`${alert.serverGroup || '無'}\``,
-                            `📝 **角色名稱**：${renamedText}`
+                            `\`${alert.prevServer}\` ➜ **${alert.targetServer}**`,
+                            renamedText
                         ].join('\n'),
-                        footer: { text: '天堂M 單筆即時警報' },
+                        fields: [
+                            { name: '職業', value: alert.job || '未知職業', inline: true },
+                            { name: '所屬群組', value: alert.serverGroup || '未提供', inline: true }
+                        ],
+                        footer: { text: '移民單筆通知 · 週三重置時清除' },
                         timestamp: new Date().toISOString()
                     }
                 ]

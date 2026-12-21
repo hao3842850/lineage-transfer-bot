@@ -1,0 +1,4 @@
+.edge-profile*/
+.chrome-profile*/
+*.png
+!discord-output-preview-final.png
